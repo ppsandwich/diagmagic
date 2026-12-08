@@ -1,0 +1,27 @@
+{
+  "name": "ea-gsx-diagnostics",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test",
+    "check": "node scripts/check.mjs",
+    "setup:browser": "playwright-core install chromium",
+    "build": "node scripts/build.mjs",
+    "package": "node scripts/package.mjs",
+    "prestart": "npm run build"
+  },
+  "dependencies": {
+    "@sparticuz/chromium": "158.0.0",
+    "fflate": "^0.8.2",
+    "papaparse": "^5.5.3",
+    "playwright-core": "1.65.2"
+  },
+  "engines": {
+    "node": "24.x"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

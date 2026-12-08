@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en-AU">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Diagnostics desk · Education Advantage</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<body>
+<main>
+  <section class="intro"><div><p class="eyebrow">Diagnostics desk</p><h1>A clear record.<br>For every device.</h1><p class="lede">Collect Apple Customer diagnostic reports and check GSX for active Find My warnings. One serial number or a whole batch, with separate exports.</p></div><div class="report-motif" aria-hidden="true"><div class="paper-back"></div><div class="paper-front"><span class="paper-label">Customer diagnostics</span><div class="device-drawing"></div><div class="paper-line"></div><div class="check-line">✓ <i></i></div><div class="check-line">✓ <i></i></div><div class="check-line">✓ <i></i></div><span class="paper-stamp">Ready to file</span></div></div></section>
+  <div class="workspace">
+    <aside class="connection panel">
+      <div class="section-heading"><span class="step">01</span><h2>Connect Diagnostics</h2></div>
+      <p>Open Diagnostics from your signed-in GSX browser, then copy a session request.</p>
+      <div id="session-state" class="session-state">Session not connected</div>
+      <form id="connect-form"><label for="credential">Session request or launch link</label><textarea id="credential" class="session-request" name="credential" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the copied cURL request" aria-describedby="session-help" required></textarea><p id="session-help" class="small muted">This contains temporary session cookies. Send it only to your trusted deployment; the field clears when you connect.</p><button id="connect" class="button primary full" type="submit">Connect session</button></form>
+      <button id="disconnect" class="button secondary full" hidden>Disconnect and clear</button>
+      <p class="small muted">No GSX password needed. Reports are processed by the app server. Your temporary session and downloads stay in this tab and clear when you reload or disconnect.</p>
+      <details open><summary>Copy a session request</summary><ol><li>Sign in to <a href="https://gsx2.apple.com" target="_blank" rel="noreferrer">GSX</a>, then open Diagnostics in Chrome or Edge.</li><li>On the Diagnostics tab, open <strong>Developer Tools → Network</strong>, then reload the page.</li><li>Filter the requests for <strong>whoami</strong>. Choose the request to <code>diagnostics.apple.com/dc/data/whoami</code> that returned <strong>200</strong>.</li><li>Right-click it and choose <strong>Copy → Copy as cURL (bash)</strong>. Some browsers label this <strong>Copy as cURL</strong>.</li><li>Paste the copied text above and connect. You do not need to run the command.</li></ol><p class="small">If whoami returns 401, sign in again before copying. The app reads the session cookies only and checks them directly with Apple.</p></details>
+      <details><summary>Already have a launch link?</summary><p class="small">You can also paste a GSX link containing <code>/clientlogin/GSX?id=…</code>, or its token. Some GSX views expose only <code>https://diagnostics.apple.com/</code>; that address has no token, so use the session-request steps above.</p></details>
+      <section class="gsx-connection" aria-labelledby="gsx-heading">
+        <h2 id="gsx-heading">Connect GSX for Find My</h2>
+        <p class="small muted">Find My checks use your GSX session. Connect it separately from Diagnostics.</p>
+        <div id="gsx-session-state" class="session-state" role="status">GSX not connected</div>
+        <form id="gsx-connect-form"><label for="gsx-credential">GSX session request</label><textarea id="gsx-credential" class="session-request" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the GSX cURL request" aria-describedby="gsx-session-help" required></textarea><p id="gsx-session-help" class="small muted">Contains temporary session cookies. The app server uses them to check GSX; the field clears when you connect.</p><button id="gsx-connect" class="button primary full" type="submit">Connect GSX</button></form>
+        <button id="gsx-disconnect" class="button secondary full" hidden>Disconnect GSX and clear Find My</button>
+        <details><summary>Copy a GSX session request</summary><ol><li>Open your signed-in <a href="https://gsx2.apple.com" target="_blank" rel="noreferrer">GSX</a> tab in Chrome or Edge.</li><li>Open <strong>Developer Tools → Network</strong>, then reload GSX.</li><li>Filter for <strong>launch</strong>. Select the successful <code>gsx2.apple.com/api/launch</code> request.</li><li>Right-click → <strong>Copy → Copy as cURL (bash)</strong>, then paste it here.</li></ol><p class="small muted">A copied <code>/api/product/eligibility</code> request also works. No GSX password is needed. Disconnecting clears this app’s GSX session and Find My results.</p></details>
+      </section>
+    </aside>
+    <section class="devices panel">
+      <div class="section-heading"><span class="step">02</span><h2>Add your devices</h2><span class="limit">Up to 100 per batch</span></div>
+      <div class="input-tabs" role="tablist" aria-label="Serial input method"><button id="paste-tab" role="tab" aria-selected="true" aria-controls="paste-panel">Paste serial numbers</button><button id="csv-tab" role="tab" aria-selected="false" aria-controls="csv-panel" tabindex="-1">Upload CSV</button></div>
+      <div id="paste-panel" role="tabpanel" aria-labelledby="paste-tab"><label for="serials">Serial numbers</label><textarea id="serials" rows="5" spellcheck="false" placeholder="G044D639LC&#10;Add one serial per line, or separate with commas"></textarea><p class="small muted">Single devices work too. Duplicate serial numbers are removed.</p></div>
+      <div id="csv-panel" role="tabpanel" aria-labelledby="csv-tab" hidden><label for="csv-file" class="dropzone"><span class="upload-symbol" aria-hidden="true">＋</span><strong>Choose a CSV file</strong><span id="file-name">A serial number column · up to 1 MB</span><input id="csv-file" type="file" accept=".csv,text/csv"></label><div id="column-wrap" hidden><label for="csv-column">Which column contains the serial numbers?</label><select id="csv-column"></select></div></div>
+      <div id="input-feedback" class="input-feedback" aria-live="polite"></div>
+      <div class="run-bar"><p>Latest available report<br><span class="small muted">Original Apple report · PDF + results CSV</span></p><button id="run" class="button primary" disabled>Collect reports</button></div>
+      <div class="run-bar"><p>Find My status<br><span class="small muted">Current GSX warning check · separate CSV</span></p><button id="find-my-run" class="button secondary" disabled>Check Find My</button></div>
+      <p class="small muted">Both actions use the serial numbers above. You can run either check independently.</p>
+    </section>
+  </div>
+  <div id="notice" role="alert" hidden></div>
+  <section id="results-section" class="results-section" aria-labelledby="results-heading">
+    <div class="results-title"><div><p class="eyebrow">Diagnostics exports</p><h2 id="results-heading">Reports, ready for the record.</h2></div><div class="download-actions"><button id="cancel" class="button secondary" hidden>Cancel remaining</button><a id="download-csv" class="button secondary" hidden>Download diagnostics CSV</a><a id="download-pdfs" class="button primary" hidden>Download PDFs</a></div></div>
+    <div id="progress-wrap" hidden><div class="progress-copy"><span id="progress-label" role="status" aria-live="polite"></span><span id="progress-count"></span></div><progress id="progress" max="100" value="0"></progress></div>
+    <div id="empty-state" class="empty-state"><span class="empty-icon" aria-hidden="true">▤</span><h3>Your next batch starts here.</h3><p>Connect a session and add your serial numbers.<br>Your reports and results will appear here.</p></div>
+    <div id="table-wrap" class="table-wrap" hidden><table><thead><tr><th scope="col">Serial number</th><th scope="col">Report date</th><th scope="col">Results</th><th scope="col">Export</th></tr></thead><tbody id="results-body"></tbody></table></div>
+    <p id="export-note" class="small muted" hidden>Dates use Melbourne time. The CSV has one row per serial number and one column per test. Repeated tests have numbered columns; blank cells mean no result was reported. “FAIL” means Apple listed an issue; see the source status and details for software advisories and other findings.</p>
+  </section>
+  <section id="find-my-section" class="results-section" aria-labelledby="find-my-heading">
+    <div class="results-title"><div><p class="eyebrow">Find My export</p><h2 id="find-my-heading">Find My status by device.</h2></div><div class="download-actions"><button id="find-my-cancel" class="button secondary" hidden>Cancel remaining</button><a id="find-my-download" class="button secondary" hidden>Download Find My CSV</a></div></div>
+    <div id="find-my-progress-wrap" hidden><div class="progress-copy"><span id="find-my-progress-label" role="status" aria-live="polite"></span><span id="find-my-progress-count"></span></div><progress id="find-my-progress" aria-label="Find My checks completed" max="100" value="0"></progress></div>
+    <div id="find-my-empty" class="empty-state"><h3>Check before you proceed.</h3><p>Connect GSX, add serial numbers and select Check Find My.<br>Results and the separate CSV will appear here.</p></div>
+    <div id="find-my-table-wrap" class="table-wrap" hidden><table><thead><tr><th scope="col">Serial number</th><th scope="col">Find My</th><th scope="col">Checked (Melbourne)</th><th scope="col">Details</th></tr></thead><tbody id="find-my-body"></tbody></table></div>
+    <p class="small muted find-my-note"><strong>On</strong> means GSX reported that Find My Device is active. <strong>Not flagged</strong> means GSX returned no active Find My warning; it does not explicitly confirm that Find My is off. <strong>Unavailable</strong> means the response could not establish a status. Checks reflect the time shown and do not change Find My or Activation Lock.</p>
+  </section>
+  <footer><span>Education Advantage · Diagnostics desk</span><span>Customer reports and GSX eligibility checks.</span></footer>
+</main>
+</body></html>

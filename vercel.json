@@ -1,0 +1,22 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "npm run build",
+  "installCommand": "npm ci",
+  "outputDirectory": "dist",
+  "fluid": true,
+  "regions": ["syd1"],
+  "functions": {"api/index.js": {"maxDuration": 300, "includeFiles": "node_modules/@sparticuz/chromium/bin/**"}},
+  "rewrites": [
+    {"source": "/api/connect", "destination": "/api/index?route=connect"},
+    {"source": "/api/report", "destination": "/api/index?route=report"},
+    {"source": "/api/gsx-connect", "destination": "/api/index?route=gsx-connect"},
+    {"source": "/api/find-my", "destination": "/api/index?route=find-my"}
+  ],
+  "headers": [{"source": "/(.*)", "headers": [
+    {"key": "Cache-Control", "value": "no-store"},
+    {"key": "X-Content-Type-Options", "value": "nosniff"},
+    {"key": "Referrer-Policy", "value": "no-referrer"},
+    {"key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"}
+  ]}]
+}
