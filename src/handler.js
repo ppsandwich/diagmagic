@@ -9,6 +9,8 @@ export const securityHeaders={
 const MAX_BODY=1_100_000,MAX_RESPONSE=4_000_000;
 function originFor(req){
   const allowed=[];
+  // This app's production custom domain is not included in VERCEL_URL.
+  if(process.env.VERCEL)allowed.push('https://diagmagic.sandwich.codes');
   if(process.env.APP_ORIGIN)allowed.push(process.env.APP_ORIGIN.replace(/\/$/,''));
   if(process.env.VERCEL_URL)allowed.push(`https://${process.env.VERCEL_URL}`);
   if(!process.env.VERCEL){const port=process.env.PORT||'4317';allowed.push(`http://127.0.0.1:${port}`,`http://localhost:${port}`);}

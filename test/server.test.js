@@ -48,6 +48,43 @@ test('stateless HTTP requests survive a new handler and enforce session and orig
   assert.equal(gsxRestored,1);
 });
 
+test('Vercel accepts the production custom domain and rejects cross-origin requests before opening Apple',async t=>{
+  const env={VERCEL:'1',VERCEL_URL:'diagnostics-preview.vercel.app',APP_ORIGIN:'https://another.example',SESSION_ENCRYPTION_KEY:'ab'.repeat(32)};
+  for(const [name,value] of Object.entries(env)){
+    const previous=process.env[name];process.env[name]=value;
+    t.after(()=>{if(previous===undefined)delete process.env[name];else process.env[name]=previous;});
+  }
+  let opened=0;
+  const handler=createHandler({connect:async()=>{opened++;return driver();}});
+  async function request(origin,host,header='diagnostics-desk'){
+    let status,body;
+    await handler({method:'POST',url:'/api/connect',body:{credential:'test'},headers:{origin,host,'content-type':'application/json','x-diagnostics-request':header}},
+      {setHeader(){},writeHead(value){status=value;},end(value){body=JSON.parse(value);}});
+    return {status,body};
+  }
+  const production='https://diagmagic.sandwich.codes';
+  for(const configured of [undefined,'https://another.example']){
+    if(configured===undefined)delete process.env.APP_ORIGIN;else process.env.APP_ORIGIN=configured;
+    const result=await request(production,'diagmagic.sandwich.codes');
+    assert.equal(result.status,200);assert.ok(result.body.sessionToken);
+  }
+  assert.equal((await request('https://another.example','another.example')).status,200);
+  assert.equal((await request('https://diagnostics-preview.vercel.app','diagnostics-preview.vercel.app')).status,200);
+  const before=opened;
+  for(const args of [
+    ['https://attacker.example','diagmagic.sandwich.codes'],
+    ['https://attacker.example','attacker.example'],
+    [production,'attacker.example'],
+    ['http://diagmagic.sandwich.codes','diagmagic.sandwich.codes'],
+    ['https://diagmagic.sandwich.codes.attacker.example','diagmagic.sandwich.codes.attacker.example'],
+    [undefined,'diagmagic.sandwich.codes'],
+    [production,'diagmagic.sandwich.codes','']
+  ]){
+    const result=await request(...args);assert.equal(result.status,403);assert.equal(result.body.error.code,'ORIGIN');
+  }
+  assert.equal(opened,before);
+});
+
 test('timeout closes the per-request browser context and returns a specific error',async()=>{
   let closed=false,stop;
   const pending=new Promise((_,reject)=>{stop=reject;});

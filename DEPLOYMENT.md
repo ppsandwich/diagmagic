@@ -32,9 +32,9 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 Paste the generated value into Vercel's **Environment Variables** as `SESSION_ENCRYPTION_KEY`. Do not commit it or put it in a frontend/public variable. Use distinct keys for Production and Preview environments. Rotating a key invalidates that environment's app sessions.
 
-### APP_ORIGIN — production alias or custom domain
+### APP_ORIGIN — additional production alias or custom domain
 
-Set the exact origin users will open, without a path or trailing slash:
+On Vercel, `https://diagmagic.sandwich.codes` is registered in the app's trusted origins. No `APP_ORIGIN` setting is needed for that address. For another alias or custom domain, set the exact origin users will open, without a path or trailing slash:
 
 ```text
 APP_ORIGIN=https://your-project.vercel.app
@@ -55,7 +55,7 @@ vercel
 vercel --prod
 ```
 
-Set the environment variables before using either deployment. A `CONFIGURATION` error means the encryption key is missing or malformed; an `ORIGIN` error means the opened address does not match `APP_ORIGIN` or the current deployment hostname.
+Set the encryption key before using either deployment. A `CONFIGURATION` error means the encryption key is missing or malformed. An `ORIGIN` error means the request failed the trusted-origin, matching-host or app-header checks. Accepted Vercel origins are `https://diagmagic.sandwich.codes`, `APP_ORIGIN` (if set) and the current deployment hostname. After changing an environment variable, redeploy for it to take effect.
 
 ## Verify after deployment
 
