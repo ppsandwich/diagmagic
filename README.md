@@ -1,4 +1,4 @@
-# Diagnostics desk
+# DiagMagic
 
 Collect Apple Customer diagnostic reports and check GSX for active Find My warnings. Accepts single serials, pasted batches or CSV files, and exports the latest available report for each device as an original Apple PDF. Multiple PDFs download as a ZIP; a diagnostics CSV records every displayed category result. Find My checks have their own results table and CSV.
 
