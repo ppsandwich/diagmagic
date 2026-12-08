@@ -1,5 +1,5 @@
 import { getBrowser } from './browser.js';
-import { AppError } from './core.js';
+import { AppError, launchUrl } from './core.js';
 import { sessionInput } from './session-input.js';
 import { findMyFromEligibility } from './find-my.js';
 
@@ -19,9 +19,9 @@ export class GsxSession {
   async cookies(){return this.context.cookies(ORIGIN+'/');}
   async close(){await this.context.close();}
   async request(path,body){
-    // Only these observed read operations are allowed. Never replay the pasted
-    // request body, URL, authentication headers or any repair mutation.
-    if(!['/api/launch','/api/repair/product/details','/api/product/eligibility'].includes(path))
+    // Only observed read operations and the Diagnostics session hand-off are
+    // allowed. Never replay the pasted body or submit a repair mutation.
+    if(!['/api/launch','/api/repair/product/details','/api/product/eligibility','/api/diagnostics/console-url'].includes(path))
       throw new AppError('GSX_ENDPOINT','Unsupported GSX lookup.',400);
     let response;
     try{
@@ -51,6 +51,14 @@ export class GsxSession {
       'X-Apple-Client-Locale':'en-US','X-Apple-Client-Timezone':'Australia/Melbourne',
       'X-Apple-Service-Version':String(user.serviceVersion),
       'X-Apple-SoldTo':String(user.soldTo.id),'X-Apple-ShipTo':String(user.soldTo.shipTo.id)};
+  }
+  async diagnosticsLaunchUrl(){
+    // Matches GSX's getBaseDiagnosticsUrl flow. This creates a console session,
+    // without a serial number, repair or device diagnostic test request.
+    const data=await this.request('/api/diagnostics/console-url',{diagnosticAction:'initiate'});
+    // Validate before navigating: never follow an arbitrary upstream URL.
+    try{return launchUrl(data.astAuthURL);}
+    catch{throw new AppError('DIAGNOSTICS_HANDOFF','GSX did not return a usable Diagnostics launch link.',502);}
   }
   async lookup(serial){
     const payload={device:{id:serial}};

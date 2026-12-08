@@ -23,14 +23,14 @@ function controls(){
   $('disconnect').disabled=busy;
   $('serials').disabled=busy;$('csv-file').disabled=busy;$('csv-column').disabled=busy;
   $('paste-tab').disabled=busy;$('csv-tab').disabled=busy;
-  $('session-state').textContent=connected?'Session connected':'Session not connected';
+  $('session-state').textContent=connected?'Diagnostics connected':'Diagnostics not connected';
   $('session-state').classList.toggle('connected',connected);
-  $('connect-form').hidden=connected;$('disconnect').hidden=!connected;
+  $('connect-form').hidden=connected&&gsxConnected;$('disconnect').hidden=!connected&&!gsxConnected;
   $('find-my-run').disabled=!gsxConnected||busy||!parsed?.serials?.length;
-  $('gsx-connect').disabled=busy;$('gsx-credential').disabled=busy;$('gsx-disconnect').disabled=busy;
+  $('diagnostics-connect').disabled=busy;$('diagnostics-credential').disabled=busy;
   $('gsx-session-state').textContent=gsxConnected?'GSX connected':'GSX not connected';
   $('gsx-session-state').classList.toggle('connected',gsxConnected);
-  $('gsx-connect-form').hidden=gsxConnected;$('gsx-disconnect').hidden=!gsxConnected;
+  $('diagnostics-fallback').hidden=connected;
 }
 function setTab(next){
   format=next;
@@ -72,19 +72,36 @@ $('csv-file').addEventListener('change',async()=>{
 });
 $('csv-column').addEventListener('change',parse);
 $('connect-form').addEventListener('submit',async event=>{
-  event.preventDefault();notice();busy=true;controls();$('connect').textContent='Connecting…';
+  event.preventDefault();if(busy)return;
+  notice();busy=true;controls();$('connect').textContent='Connecting services…';
   const credential=$('credential').value;$('credential').value='';
-  try{const session=await api('/api/connect',{method:'POST',body:JSON.stringify({credential})});sessionToken=session.sessionToken;expiresAt=session.expiresAt;connected=true;}
+  // A new GSX account must never inherit a previous Diagnostics session.
+  connected=false;sessionToken=null;expiresAt=0;
+  gsxConnected=false;gsxSessionToken=null;gsxExpiresAt=0;controls();
+  try{
+    const sessions=await api('/api/connect-all',{method:'POST',body:JSON.stringify({credential})});
+    gsxSessionToken=sessions.gsx.sessionToken;gsxExpiresAt=sessions.gsx.expiresAt;gsxConnected=true;
+    if(sessions.diagnostics.connected){
+      sessionToken=sessions.diagnostics.sessionToken;expiresAt=sessions.diagnostics.expiresAt;connected=true;
+      $('diagnostics-fallback').open=false;
+    }else{
+      $('diagnostics-fallback').open=true;notice(sessions.diagnostics.error.message);
+    }
+  }
   catch(error){notice(error.message);}
-  finally{busy=false;$('connect').textContent='Connect session';controls();}
+  finally{busy=false;$('connect').textContent='Connect services';controls();}
 });
 $('disconnect').addEventListener('click',()=>{
-  connected=false;sessionToken=null;expiresAt=0;resetResults();notice();controls();
+  connected=false;sessionToken=null;expiresAt=0;
+  gsxConnected=false;gsxSessionToken=null;gsxExpiresAt=0;
+  $('credential').value='';$('diagnostics-credential').value='';$('diagnostics-fallback').open=false;
+  resetResults();resetFindMy();notice();controls();
 });
 function resetResults(){
   for(const [key,url] of objectUrls){if(key==='find-my-csv')continue;URL.revokeObjectURL(url);objectUrls.delete(key);}
   $('results-body').replaceChildren();$('table-wrap').hidden=true;$('empty-state').hidden=false;
   for(const name of ['download-csv','download-pdfs','progress-wrap','cancel','export-note'])$(name).hidden=true;
+  for(const name of ['download-csv','download-pdfs'])$(name).removeAttribute('href');
 }
 $('run').addEventListener('click',async()=>{
   if(!parsed?.serials?.length||busy)return;
@@ -107,6 +124,12 @@ $('cancel').addEventListener('click',()=>{
 window.addEventListener('pagehide',()=>{sessionToken=null;connected=false;gsxSessionToken=null;gsxConnected=false;});
 window.addEventListener('pageshow',()=>controls());
 function cell(text,className){const td=document.createElement('td');td.textContent=text;if(className)td.className=className;return td;}
+// Batch results are final when added. Keep existing rows (and keyboard focus)
+// intact while appending each newly completed device.
+function appendResults(id,results,renderRow){
+  const body=$(id);
+  for(const result of results.slice(body.children.length))body.append(renderRow(result));
+}
 function renderJob(job){
   busy=job.status==='running';controls();$('run').textContent=busy?'Collecting…':'Collect reports';
   $('empty-state').hidden=true;$('progress-wrap').hidden=false;$('table-wrap').hidden=!job.results.length;
@@ -114,7 +137,7 @@ function renderJob(job){
   const completed=job.results.filter(r=>r.status==='complete');
   $('progress-label').textContent=busy?(job.current?`Collecting ${job.current}…`:'Starting batch…'):`${completed.length} report${completed.length===1?'':'s'} ready${job.cancelled?' · batch cancelled':''}${job.results.length>completed.length?` · ${job.results.length-completed.length} not exported`:''}`;
   $('cancel').hidden=!busy;$('cancel').disabled=job.cancelled;$('cancel').textContent=job.cancelled?'Finishing current device…':'Cancel remaining';
-  $('results-body').replaceChildren(...job.results.map(result=>{
+  appendResults('results-body',job.results,result=>{
     const tr=document.createElement('tr');tr.append(cell(result.serial,'serial-cell'),cell(result.date||'—'));
     const outcome=cell(''),badge=document.createElement('span');badge.className='badge';
     if(result.status==='complete'){
@@ -123,9 +146,9 @@ function renderJob(job){
       outcome.append(badge);const detail=document.createElement('span');detail.className='result-detail';detail.textContent=`${result.parts.filter(p=>p.outcome==='PASS').length} passed · ${result.parts.length} categories`;outcome.append(detail);
     }else{badge.classList.add('error');badge.textContent=({no_report:'No report',cancelled:'Cancelled',not_processed:'Not processed',error:'Could not export'})[result.status]||result.status;outcome.append(badge);const detail=document.createElement('span');detail.className='result-detail';detail.textContent=result.message;outcome.append(detail);}
     tr.append(outcome);const download=cell('');
-    if(result.status==='complete'&&!busy){const a=document.createElement('a');a.href=fileUrl(result.serial,{data:result.pdf,type:'application/pdf'});a.className='pdf-link';a.textContent='Download PDF';a.download=result.filename;download.append(a);}else download.textContent=result.status==='complete'?'Ready':'—';
+    if(result.status==='complete'){const a=document.createElement('a');a.href=fileUrl(result.serial,{data:result.pdf,type:'application/pdf'});a.className='pdf-link';a.textContent='Download PDF';a.download=result.filename;download.append(a);}else download.textContent='—';
     tr.append(download);return tr;
-  }));
+  });
   $('download-csv').hidden=busy||!job.results.length;
   if(!busy&&job.results.length){const file=csvDownload(job.results);$('download-csv').href=fileUrl('csv',file);$('download-csv').download=file.name;}
   $('download-pdfs').hidden=busy||!completed.length;
@@ -138,22 +161,21 @@ function resetFindMy(){
   const url=objectUrls.get('find-my-csv');if(url)URL.revokeObjectURL(url);objectUrls.delete('find-my-csv');
   $('find-my-body').replaceChildren();$('find-my-empty').hidden=false;
   for(const id of ['find-my-table-wrap','find-my-progress-wrap','find-my-cancel','find-my-download'])$(id).hidden=true;
+  $('find-my-download').removeAttribute('href');
 }
-$('gsx-connect-form').addEventListener('submit',async event=>{
-  event.preventDefault();notice();busy=true;controls();$('gsx-connect').textContent='Connecting…';
-  const credential=$('gsx-credential').value;$('gsx-credential').value='';
+$('diagnostics-connect-form').addEventListener('submit',async event=>{
+  event.preventDefault();if(busy)return;
+  notice();busy=true;controls();$('diagnostics-connect').textContent='Connecting…';
+  const credential=$('diagnostics-credential').value;$('diagnostics-credential').value='';
   try{
-    const session=await api('/api/gsx-connect',{method:'POST',body:JSON.stringify({credential})});
-    gsxSessionToken=session.sessionToken;gsxExpiresAt=session.expiresAt;gsxConnected=true;
+    const session=await api('/api/connect',{method:'POST',body:JSON.stringify({credential})});
+    sessionToken=session.sessionToken;expiresAt=session.expiresAt;connected=true;$('diagnostics-fallback').open=false;
   }catch(error){notice(error.message);}
-  finally{busy=false;$('gsx-connect').textContent='Connect GSX';controls();}
-});
-$('gsx-disconnect').addEventListener('click',()=>{
-  gsxConnected=false;gsxSessionToken=null;gsxExpiresAt=0;resetFindMy();notice();controls();
+  finally{busy=false;$('diagnostics-connect').textContent='Connect Diagnostics';controls();}
 });
 $('find-my-run').addEventListener('click',async()=>{
   if(!parsed?.serials?.length||busy)return;
-  if(!gsxSessionToken||Date.now()>=gsxExpiresAt){gsxConnected=false;gsxSessionToken=null;notice('Your GSX session expired. Connect GSX again before checking Find My.');controls();return;}
+  if(!gsxSessionToken||Date.now()>=gsxExpiresAt){gsxConnected=false;gsxSessionToken=null;notice('Your GSX session expired. Connect services again before checking Find My.');controls();return;}
   notice();busy=true;findMyCancelled=false;controls();resetFindMy();$('find-my-run').textContent='Checking…';
   try{
     await checkFindMyBatch([...parsed.serials],{
@@ -180,17 +202,17 @@ function renderFindMy(job){
     `${confirmed} check${confirmed===1?'':'s'} returned a result${job.results.length>confirmed?` · ${job.results.length-confirmed} unavailable or not checked`:''}${job.cancelled?' · batch cancelled':''}`;
   $('find-my-cancel').hidden=!running;$('find-my-cancel').disabled=findMyCancelled;
   $('find-my-cancel').textContent=findMyCancelled?'Finishing current device…':'Cancel remaining';
-  $('find-my-body').replaceChildren(...job.results.map(result=>{
+  appendResults('find-my-body',job.results,result=>{
     const tr=document.createElement('tr'),status=cell(''),badge=document.createElement('span');
     badge.className='badge';badge.textContent=result.status==='complete'?FIND_MY_LABELS[result.findMyStatus]:'Not checked';
     badge.classList.add(result.status!=='complete'?'error':result.findMyStatus==='on'?'issue':'neutral');status.append(badge);
     const detail=result.status==='complete'?result.message:({cancelled:'Cancelled. ',not_processed:'Not processed. ',error:'Check failed. '}[result.status]||'')+(result.message||'');
     tr.append(cell(result.serial,'serial-cell'),status,cell(result.checkedAt?checkedDate.format(new Date(result.checkedAt)):'—'),cell(detail));return tr;
-  }));
+  });
   $('find-my-download').hidden=running||!job.results.length;
   if(!running&&job.results.length){const file=findMyDownload(job.results);$('find-my-download').href=fileUrl('find-my-csv',file);$('find-my-download').download=file.name;}
   if(!running&&job.results.some(r=>r.code==='SESSION_EXPIRED')){
-    gsxConnected=false;gsxSessionToken=null;notice('Your GSX session expired. Download the Find My results, then connect GSX again to check the remaining devices.');controls();
+    gsxConnected=false;gsxSessionToken=null;notice('Your GSX session expired. Download the Find My results, then connect services again to check the remaining devices.');controls();
   }
 }
 controls();

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { GsxSession } from '../src/gsx.js';
 import { sessionInput } from '../src/session-input.js';
 import { openSession, sealSession } from '../src/session-token.js';
+import { launchUrl } from '../src/core.js';
 
 test('GSX cURL import uses only fixed-origin cookies from the observed read endpoints',()=>{
   const request="curl 'https://gsx2.apple.com/api/product/eligibility' -b 'session=fake; locale=en-US' -H 'X-Apple-SoldTo: ignored' --data-raw '{\"device\":{\"id\":\"IGNORED000\"}}'";
@@ -55,5 +56,29 @@ test('GSX refuses mismatched devices, login redirects, denied access, rate limit
   for(const [response,code] of [[{status:302},'SESSION_EXPIRED'],[{status:401},'SESSION_EXPIRED'],[{status:403},'GSX_ACCESS'],[{status:429},'RATE_LIMIT'],[{status:200,type:'text/html'},'SESSION_EXPIRED'],[{data:{errors:[{}]}},'GSX_RESPONSE']]){
     const ctx=fakeContext([response]);
     await assert.rejects(new GsxSession(ctx).request('/api/launch'),e=>e.code===code);assert.equal(ctx.disposed,1);
+  }
+});
+
+test('GSX obtains a scoped Diagnostics console link without a device or repair payload',async()=>{
+  const url=launchUrl('12345678-1234-1234-1234-123456789abc');
+  const context=fakeContext([{data:identity},{data:{astAuthURL:url}}]);
+  const session=new GsxSession(context);await session.identity();
+  assert.equal(await session.diagnosticsLaunchUrl(),url);
+  assert.deepEqual(context.calls.map(c=>new URL(c.url).pathname),['/api/launch','/api/diagnostics/console-url']);
+  assert.equal(context.calls[1].method,'POST');
+  assert.deepEqual(context.calls[1].data,{diagnosticAction:'initiate'});
+  assert.equal(context.calls[1].headers['X-Apple-SoldTo'],'test-soldto');
+  assert.equal(context.calls[1].maxRedirects,0);assert.equal(context.disposed,2);
+});
+
+test('Diagnostics hand-off rejects missing, malformed and unrelated launch URLs',async()=>{
+  const valid=new URL(launchUrl('12345678-1234-1234-1234-123456789abc'));
+  const malicious=new URL(valid);malicious.hostname='attacker.example';
+  const credentials=new URL(valid);credentials.username='user';
+  const insecure=new URL(valid);insecure.protocol='http:';
+  for(const astAuthURL of [undefined,null,{},'https://diagnostics.apple.com/',malicious.href,credentials.href,insecure.href,'javascript:alert(1)','https://diagnostics.apple.com/dc/sync/clientlogin/GSX?id=bad']){
+    const context=fakeContext([{data:{astAuthURL}}]);
+    await assert.rejects(new GsxSession(context).diagnosticsLaunchUrl(),e=>e.code==='DIAGNOSTICS_HANDOFF');
+    assert.equal(context.calls.length,1);assert.equal(context.disposed,1);
   }
 });

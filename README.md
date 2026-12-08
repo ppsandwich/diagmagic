@@ -16,32 +16,31 @@ npm start
 
 Open **http://127.0.0.1:4317**. `npm start` builds the frontend before starting the local server. Local sessions use an ephemeral encryption key unless `SESSION_ENCRYPTION_KEY` is set; restarting invalidates them. No database or cloud account is required for local use.
 
-## Connect and export
+## Connect once, then run either check
 
-1. Sign in to GSX, then open Diagnostics in Chrome or Edge.
-2. On the **Diagnostics tab**, open **Developer Tools → Network**, then reload.
-3. Filter for `whoami`. Select `https://diagnostics.apple.com/dc/data/whoami` with status **200**. If it returns 401, sign in again first.
+1. Sign in to GSX in Chrome or Edge.
+2. In the **GSX tab**, open **Developer Tools → Network**, then reload.
+3. Filter for `launch`. Select the successful `https://gsx2.apple.com/api/launch` request.
 4. Right-click the request → **Copy → Copy as cURL (bash)** (sometimes labelled **Copy as cURL**).
-5. Paste into **Session request or launch link** in your trusted app deployment, then select **Connect session**. Do not execute the command or share it in chat.
-6. Paste serial numbers or upload a CSV. Select **Collect reports**, then download the PDF/ZIP and results CSV.
+5. Paste into **GSX session request** in your trusted app deployment, then select **Connect services**. Do not execute the command or share it in chat.
+6. Confirm that both **GSX connected** and **Diagnostics connected** appear.
+7. Paste serial numbers or upload a CSV. Select **Collect reports** or **Check Find My**.
 
-The importer treats the command as text and extracts only the cookies for the exact Diagnostics origin. It never executes cURL, replays the copied body or accepts Apple sign-in requests. The app obtains fresh identity and CSRF data from Apple.
+The importer treats the command as text and extracts only cookies for the exact GSX origin. It never executes cURL or replays the copied request body. A copied GSX `/api/product/eligibility` or `/api/repair/product/details` request also works.
 
-Existing GSX launch links containing `/dc/sync/clientlogin/GSX?id=…`, or their UUID tokens, are also accepted. Some GSX views expose only `https://diagnostics.apple.com/`, even with Copy link address. That URL has no token; use the request method above.
+The server verifies GSX access through `/api/launch`, then requests a temporary Diagnostics console link through `/api/diagnostics/console-url` with `{diagnosticAction:"initiate"}`, matching GSX's own console-opening flow. It validates the link's origin, path and token before opening an isolated Diagnostics session and verifying `whoami`. No serial number is supplied and no device diagnostic test or repair is started. GSX cookies are not copied to the Diagnostics domain. Each service retains its own encrypted session token.
+
+If Apple declines the Diagnostics hand-off, Find My remains available and **Connect Diagnostics separately** opens. Paste a fresh Diagnostics `whoami` request copied as cURL (bash), or a GSX Diagnostics launch link containing `/dc/sync/clientlogin/GSX?id=…`. The plain `https://diagnostics.apple.com/` address has no token. The separate connection is also available for Diagnostics-only use.
 
 Up to 100 unique devices are accepted per batch. Serial numbers are normalised and duplicates removed. CSV headings include `serial`, `serial_number`, `Serial Number`, `serial no` and `SN`. Other headings require a column selection. Single-column CSVs can omit the heading. Empty cells are skipped and invalid serials block submission.
 
-**Keep the tab open.** The browser processes devices sequentially, tracks progress and retains downloads in memory. Reloading clears both sessions and all downloads. Each Disconnect button clears only its own session and results. Cancel finishes the current device and skips the rest. Starting a new batch replaces results for that action only. Diagnostics and Find My use the same serial input and can run independently; one batch runs at a time.
+**Keep the tab open.** The browser processes devices sequentially, tracks progress and retains downloads in memory. Reloading clears both sessions and all downloads. **Disconnect and clear both** clears both sessions and all results. Cancel finishes the current device and skips the rest. Starting a new batch replaces results for that action only. Diagnostics and Find My use the same serial input and can run independently; one batch runs at a time. Each result appears as its device finishes, and individual PDFs are immediately available. CSV and combined PDF downloads become available when the batch ends, including after cancellation.
 
 ## Check Find My
 
-1. In your signed-in **GSX tab**, open Developer Tools → Network and reload.
-2. Filter for `launch`. Select the successful `https://gsx2.apple.com/api/launch` request and copy it as **cURL (bash)**. A copied `/api/product/eligibility` or `/api/repair/product/details` request is also accepted.
-3. Paste into **GSX session request** and select **Connect GSX**. This is separate from the Diagnostics connection; neither connection needs a password in the app.
-4. Paste or upload your serial numbers, then select **Check Find My**.
-5. Read each result in the Find My table or select **Download Find My CSV**.
+After **Connect services** shows **GSX connected**, add serial numbers and select **Check Find My**. Read each result as it appears in the Find My table. **Download Find My CSV** becomes available when the batch ends.
 
-The importer accepts cookies only from the exact GSX origin and the three observed read endpoints. It does not replay the copied request. The server fetches fresh GSX account context from `/api/launch`, verifies the returned serial with `/api/repair/product/details`, then reads `/api/product/eligibility`. It does not create a repair or change Find My, Activation Lock or the device.
+The server fetches fresh GSX account context from `/api/launch`, verifies the returned serial with `/api/repair/product/details`, then reads `/api/product/eligibility`. It does not create a repair or change Find My, Activation Lock or the device.
 
 Results mean:
 
@@ -61,6 +60,10 @@ The CSV contains one row per serial number. Test columns include every category 
 | Column | Meaning |
 |---|---|
 | `serial_number` | Normalised serial |
+| `Diagnostic results` | `X passed, X warnings, X failed`, excluding Power Port and Software (case and whitespace ignored). Repeated category results count separately. Blank if no report was exported. |
+| `Battery health` | Full Charge Capacity from the selected report's Battery Condition details, e.g. `85%`. Blank when unavailable. |
+| `Cycle count` | Cycle Count from the same Battery Condition test, including zero. Blank when unavailable. |
+| `Diagnostic notes` | Individual failed and warning sub-tests from the selected session: `Error: X, Y - Warning: Z`. Excludes Software and Power Port. An empty section says `None`; when neither has issues, the whole field says `None`. Blank if no report was exported. |
 | `report_date` | Melbourne date in ISO format |
 | Each test name, e.g. `Battery`, `Software` | PASS for no issues; FAIL for a listed issue |
 | Repeated tests, e.g. `Battery (2)` | Separate result for each occurrence of the same category |
@@ -72,17 +75,22 @@ The CSV contains one row per serial number. Test columns include every category 
 
 **FAIL does not necessarily mean a hardware failure.** Apple can list software advisories under Issues Found. The source status and explanation preserve that distinction. These are Customer report categories, not unreported technician subtests. Repeated categories, including two Battery entries in the supplied example, are retained. Formula-like CSV values are escaped.
 
+The summary counts explicit `WARN` or `WARNING` outcomes as warnings. The current Customer report importer supplies only `PASS` and `FAIL`, so its warning count is zero; issue descriptions are not reclassified. Power Port and Software remain in the detailed columns even though the summary excludes them.
+
+Battery readings come from the historical session selected for the PDF, not the device's current battery state. Devices without Battery Condition readings have blank battery cells. A failed details request or mismatched session is reported as an export error; readings from another session are never substituted.
+
 ## Vercel architecture
 
 - Static HTML/CSS and bundled browser JavaScript are built into `dist/`.
-- `api/index.js` serves `/api/connect`, `/api/report`, `/api/gsx-connect` and `/api/find-my` as a Node.js function.
+- `api/index.js` serves `/api/connect-all`, `/api/connect`, `/api/report`, `/api/gsx-connect` and `/api/find-my` as a Node.js function.
+- The combined connection returns a separate result for each service. A failed GSX connection stops the hand-off; a failed Diagnostics hand-off preserves the verified GSX session. The older individual connection endpoints remain available.
 - Connection validates Apple access, then returns a short-lived AES-256-GCM encrypted session token. Only the server can decrypt its Apple cookies. Tokens are bound to the app origin and service, so a GSX token cannot be used for Diagnostics or vice versa. They are held in browser memory, never localStorage or a URL.
 - Each report request restores a fresh isolated Chromium context, validates Apple access, finds and prints one report, then closes that context. It returns the PDF and a renewed token. No persistent process, shared in-memory job map or post-response background task is required.
 - Find My requests use a separate isolated context's HTTP client with GSX cookies, fixed endpoints and redirects disabled. Each completed lookup returns a renewed GSX token and closes the context.
 - The browser creates the ZIP and CSV. They do not pass through a single large Vercel download response.
 - `@sparticuz/chromium` supplies the serverless binary; `playwright-core` drives it. No browser download happens during a function request.
 
-A token expires 30 minutes after connection or the latest successful request for that service; Apple's session can expire sooner. Disconnect drops that service's browser token and results. It does **not** log out Apple or revoke a copied token elsewhere. Rotate `SESSION_ENCRYPTION_KEY` to invalidate all app tokens. Raw cookies and PDFs are not stored in a database or application log. Chromium can use temporary runtime files during a request.
+A token expires 30 minutes after connection or the latest successful request for that service; Apple's session can expire sooner. Disconnect drops both browser tokens and all results. It does **not** log out Apple or revoke a copied token elsewhere. Rotate `SESSION_ENCRYPTION_KEY` to invalidate all app tokens. Raw cookies and PDFs are not stored in a database or application log. Chromium can use temporary runtime files during a request.
 
 On Vercel, **session credentials and serials are sent over HTTPS to your deployment**, and Apple sees requests from Vercel's server. This is no longer a browser-only/local-only processing path. The UI describes server processing. Access control for the deployment belongs in Vercel's Deployment Protection settings.
 
@@ -107,12 +115,14 @@ npm run package
 
 The release archive is `release/gsx-diagnostics-vercel.zip`. It includes deployment configuration, source, tests, lockfile and instructions. It excludes credentials, `.runtime`, real reports, `node_modules`, `.vercel` and Git history.
 
-Automated coverage includes input parsing, cURL import, latest-report selection, pagination guards, encrypted-token tampering/expiry/origin/service checks, requests handled by fresh handler instances, isolated browser contexts, per-request deadlines, batch cancellation, memory limits, Find My warning interpretation and separate CSV packaging.
+Automated coverage includes input parsing, cURL import, latest-report selection, pagination guards, encrypted-token tampering/expiry/origin/service checks, requests handled by fresh handler instances, isolated browser contexts, per-request deadlines, batch cancellation, memory limits, Find My warning interpretation, separate CSV packaging, combined connections, failed Diagnostics hand-offs and incremental UI results.
 
 ## Verification record
 
-On 8 December 2026, authenticated read requests in GSX confirmed that `/api/product/eligibility` returns the active Find My warning for `W7P7XPWWV3`. The same request for `G044D639LC` returned recognised eligibility actions without that warning. `/api/repair/product/details` confirmed both device identifiers. The minimal request headers and `/api/launch` identity response were checked in the signed-in browser. Thirty automated tests and an offline Chromium interaction check passed, including independent downloads, disconnection, cancellation and expired-session handling. A fresh copied GSX session replay in the packaged server and a Vercel deployment remain to be verified; the browser observation does not establish session portability to a different server or IP.
+On 8 December 2026, the combined connection was checked against the signed-in GSX application's `getBaseDiagnosticsUrl` implementation. A fresh GSX copied request successfully obtained `astAuthURL` from `/api/diagnostics/console-url` and established a verified Diagnostics session without a second copied request. The combined endpoint returned both encrypted tokens, and both sessions restored successfully in fresh browser contexts. All 34 automated tests, the build and offline UI checks passed on Node 24. The authenticated check used local serverless Chromium; the combined flow still needs deployment verification from Vercel.
+
+On 8 December 2026, authenticated read requests in GSX confirmed that `/api/product/eligibility` returns the active Find My warning for `W7P7XPWWV3`. The same request for `G044D639LC` returned recognised eligibility actions without that warning. `/api/repair/product/details` confirmed both device identifiers. The minimal request headers and `/api/launch` identity response were checked in the signed-in browser. Thirty automated tests and an offline Chromium interaction check passed, including independent downloads, disconnection, cancellation and expired-session handling. At that stage, a fresh copied GSX session replay in the packaged server and a Vercel deployment had not been verified; the browser observation alone did not establish session portability.
 
 On 2 December 2026, the original local implementation used a GSX launch link to establish a separate Apple session and export the supplied device `G044D639LC`. The verified suite was `1796016638549`, dated `2026-11-30T05:28:43.273Z`. Its one-page A4 PDF matched Apple's rendered report; the CSV contained 17 passed entries and one Software issue.
 
-The copied-request connection route has automated coverage. Its subsequent live test was blocked by an expired Diagnostics session and a GSX error. The Vercel refactor has not been deployed or tested against Apple from a Vercel IP. Live multi-page history, other product families and multi-device Apple batches remain unverified. The package checks establish local behaviour and runtime compatibility, not Apple approval or guaranteed cloud-session portability.
+The original Diagnostics copied-request connection route has automated coverage. Its earlier live test was blocked by an expired Diagnostics session and a GSX error. Live Apple access from a Vercel IP remains unverified. Live multi-page history, other product families and multi-device Apple batches remain unverified. The package checks establish local behaviour and runtime compatibility, not Apple approval or guaranteed cloud-session portability.

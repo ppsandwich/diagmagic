@@ -32,9 +32,12 @@ test('CSV has one row per device, shared test columns and blank unreported resul
     {serial:'MISSING000',status:'no_report',message:'=unsafe, "quoted"'}]);
   const {data,meta,errors}=Papa.parse(text,{header:true});
   assert.deepEqual(errors,[]);
-  assert.deepEqual(meta.fields.slice(0,6),['serial_number','report_date','Battery','Battery (2)','Software','Camera']);
+  assert.deepEqual(meta.fields.slice(0,10),['serial_number','Diagnostic results','Battery health','Cycle count','Diagnostic notes','report_date','Battery','Battery (2)','Software','Camera']);
   assert.equal(data.length,3);
   assert.equal(data[0].serial_number,serial);assert.equal(data[0].report_date,'2026-11-30');
+  assert.equal(data[0]['Diagnostic results'],'1 passed, 0 warnings, 1 failed');
+  assert.equal(data[1]['Diagnostic results'],'1 passed, 0 warnings, 0 failed');
+  assert.equal(data[2]['Diagnostic results'],'');
   assert.equal(data[0].Battery,'PASS');assert.equal(data[0]['Battery (2)'],'FAIL');assert.equal(data[0].Software,'FAIL');assert.equal(data[0].Camera,'');
   assert.match(data[0].source_status,/Battery \(2\): ISSUES_FOUND/);
   assert.equal(data[0].details,'Software: =unsafe, "quoted"');
@@ -43,11 +46,52 @@ test('CSV has one row per device, shared test columns and blank unreported resul
   assert.equal(data[2].details,'\'=unsafe, "quoted"');
 });
 test('CSV keeps distinct columns when test names collide with metadata or numbered tests',()=>{
-  const parts=['Battery','Battery','Battery (2)','serial_number'].map((name,i)=>({name,outcome:i===2?'FAIL':'PASS'}));
+  const parts=['Battery','Battery','Battery (2)','serial_number','Diagnostic results','Battery health','Cycle count','Diagnostic notes'].map((name,i)=>({name,outcome:i===2?'FAIL':'PASS'}));
   const {data,meta}=Papa.parse(csvFor([{serial,status:'complete',date:'2026-11-30',parts}]),{header:true});
   assert.equal(new Set(meta.fields).size,meta.fields.length);
   assert.equal(data[0].serial_number,serial);
-  assert.deepEqual(meta.fields.slice(2,6).map(name=>data[0][name]),['PASS','PASS','FAIL','PASS']);
+  assert.deepEqual(meta.fields.slice(6,14).map(name=>data[0][name]),['PASS','PASS','FAIL','PASS','PASS','PASS','PASS','PASS']);
+  assert.equal(data[0]['Diagnostic results'],'7 passed, 0 warnings, 1 failed');
+});
+test('CSV preserves sub-test notes and None, leaving failed exports blank',()=>{
+  const results=[
+    {serial,status:'complete',parts:[],diagnosticNotes:'Error: Camera, Fan - Warning: Combined Battery Test'},
+    {serial,status:'complete',parts:[],diagnosticNotes:'None'},
+    ...['error','no_report','cancelled'].map(status=>({serial,status,diagnosticNotes:'None'}))
+  ];
+  const {data,errors}=Papa.parse(csvFor(results),{header:true});
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(data.map(row=>row['Diagnostic notes']),['Error: Camera, Fan - Warning: Combined Battery Test','None','','','']);
+});
+test('CSV exports battery readings, preserves zero and leaves missing or unsuccessful readings blank',()=>{
+  const results=[
+    {serial,status:'complete',parts:[],batteryHealth:'85%',cycleCount:140},
+    {serial,status:'complete',parts:[],batteryHealth:'100%',cycleCount:0},
+    {serial,status:'complete',parts:[]},
+    ...['error','no_report','cancelled','not_processed'].map(status=>({serial,status,batteryHealth:'85%',cycleCount:140}))
+  ];
+  const {data,errors}=Papa.parse(csvFor(results),{header:true});
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(data.map(row=>[row['Battery health'],row['Cycle count']]),[['85%','140'],['100%','0'],['',''],['',''],['',''],['',''],['','']]);
+});
+test('CSV summary counts repeated results and explicit warnings, excluding Power Port and Software only',()=>{
+  const parts=[
+    {name:'Battery',outcome:'PASS'},{name:'Battery',outcome:'FAIL'},
+    {name:'Camera',outcome:'WARNING'},{name:'Display',outcome:'WARN'},
+    ...['Power Port','Software','  POWER   PORT  ',' software '].flatMap(name=>['PASS','WARNING','FAIL'].map(outcome=>({name,outcome}))),
+    {name:'Power',outcome:'PASS'}
+  ];
+  const {data,errors}=Papa.parse(csvFor([{serial,status:'complete',parts}]),{header:true});
+  assert.deepEqual(errors,[]);
+  assert.equal(data[0]['Diagnostic results'],'2 passed, 2 warnings, 1 failed');
+  assert.equal(data[0]['Power Port'],'PASS');assert.equal(data[0]['Power Port (2)'],'WARNING');
+  assert.equal(data[0]['Software (3)'],'FAIL');
+});
+test('CSV summary leaves unsuccessful devices blank and shows zero counts for excluded-only reports',()=>{
+  const results=['no_report','error','cancelled','not_processed'].map(status=>({serial,status}));
+  results.push({serial,status:'complete',parts:[{name:'Software',outcome:'FAIL'},{name:'Power Port',outcome:'PASS'}]});
+  const {data}=Papa.parse(csvFor(results),{header:true});
+  assert.deepEqual(data.map(row=>row['Diagnostic results']),['','','','','0 passed, 0 warnings, 0 failed']);
 });
 test('schema mismatch never becomes a pass result',()=>{
   const body={deviceInfo:{serialNumber:serial},results:{date:1796016523273,categoryListWithNoIssues:['Battery'],categoryAndIssues:[]}};

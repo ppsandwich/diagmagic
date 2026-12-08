@@ -2,6 +2,8 @@ import { getBrowser } from './browser.js';
 export { closeBrowser } from './browser.js';
 import { AppError, validateReport, reportDate, filename } from './core.js';
 import { sessionInput } from './session-input.js';
+import { batteryFromDetails } from './battery.js';
+import { diagnosticNotesFromDetails } from './diagnostic-notes.js';
 
 export class AppleSession {
   static async connect(value) {
@@ -98,7 +100,15 @@ export class AppleSession {
       if (!latest || body.results.date > latest.body.results.date) latest = {body,suite};
     }
     if (!latest) throw new AppError('NO_REPORT','No completed Customer diagnostic report was found for this device.',404);
-    return this.render(serial,latest);
+    if (cancelled()) throw new AppError('CANCELLED','Cancelled before this report was exported.');
+    const {suite} = latest;
+    const details = await this.post('get-session-suite-details',{
+      serialNumber:serial,sessionId:suite.sessionId,sessionSuiteId:String(suite.sessionSuiteId),otherObject:{}
+    });
+    const battery = batteryFromDetails(details,serial,suite);
+    const strings = await this.page.evaluate(() => window.getLocalizedStringData || {});
+    const diagnosticNotes = diagnosticNotesFromDetails(details,serial,strings);
+    return {...await this.render(serial,latest),...battery,diagnosticNotes};
   }
   async render(serial,{body,suite}) {
     const page = await this.context.newPage();

@@ -8,6 +8,7 @@
   "regions": ["syd1"],
   "functions": {"api/index.js": {"maxDuration": 300, "includeFiles": "node_modules/@sparticuz/chromium/bin/**"}},
   "rewrites": [
+    {"source": "/api/connect-all", "destination": "/api/index?route=connect-all"},
     {"source": "/api/connect", "destination": "/api/index?route=connect"},
     {"source": "/api/report", "destination": "/api/index?route=report"},
     {"source": "/api/gsx-connect", "destination": "/api/index?route=gsx-connect"},

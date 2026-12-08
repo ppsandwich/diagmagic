@@ -18,7 +18,7 @@ Use these settings:
 | Function duration | 300 seconds, configured in vercel.json |
 | Region | Sydney (syd1), configured in vercel.json |
 
-`vercel.json` includes the Chromium binary in the function and routes `/api/connect`, `/api/report`, `/api/gsx-connect` and `/api/find-my` to `api/index.js`. Do not deploy `dist/` alone: that would omit the API.
+`vercel.json` includes the Chromium binary in the function and routes `/api/connect-all`, `/api/connect`, `/api/report`, `/api/gsx-connect` and `/api/find-my` to `api/index.js`. Do not deploy `dist/` alone: that would omit the API.
 
 ## Set environment variables
 
@@ -60,14 +60,14 @@ Set the encryption key before using either deployment. A `CONFIGURATION` error m
 ## Verify after deployment
 
 1. Open the deployment. Confirm the page begins with the main introduction and has no navbar.
-2. Connect using a fresh authenticated Diagnostics request copied as cURL (bash).
+2. Paste one fresh GSX `/api/launch` request copied as cURL (bash) and select **Connect services**. Confirm both GSX and Diagnostics show as connected.
 3. Export one known serial. Confirm the PDF's serial, date and contents against Apple.
-4. Run two known serials and confirm the ZIP names and CSV categories.
-5. Connect GSX separately using its authenticated `/api/launch` request copied as cURL (bash).
-6. Check a serial with a known active Find My warning and one without. Confirm the UI and separate Find My CSV agree with GSX. “Not flagged” is not an explicit “Off” result.
-7. Disconnect each service and confirm only that service's results clear and a new connection is required.
+4. Run two known serials. Confirm the first result and its PDF appear before the second finishes; CSV and combined PDF downloads should remain hidden until completion.
+5. Check a serial with a known active Find My warning and one without. Confirm results appear individually and the separate CSV becomes available at the end. “Not flagged” is not an explicit “Off” result.
+6. If Diagnostics cannot connect automatically, confirm Find My remains available and the separate Diagnostics connection can recover without reconnecting GSX.
+7. Select **Disconnect and clear both**. Confirm both connections, results and exports clear.
 
-The source and serverless Chromium runtime are tested locally. A real Vercel deployment and live Apple session from Vercel remain to be tested. Apple may reject a copied session when its IP or browser environment changes; reconnect with a fresh request if that happens. The app reports failures rather than synthesising reports.
+The combined connection has been verified locally against Apple using serverless Chromium. A deployment check from Vercel remains necessary: Apple may reject a copied session when its IP or browser environment changes. Reconnect with a fresh GSX request if that happens. The app reports each service's connection state separately and retains a Diagnostics-only fallback.
 
 ## Operational behaviour
 
@@ -75,7 +75,7 @@ No database, Redis, Blob store or external browser service is required. A device
 
 There is a 240-second application deadline per request, a 4,000,000-byte JSON response ceiling and a 64 MiB aggregate PDF limit per browser batch. These are deliberate application limits; increasing Vercel's plan limits alone does not change them. A long history scan or unusually large PDF reports an explicit failure.
 
-Sessions use authenticated encryption and 30-minute expiry, renewed on successful requests for that service. Tokens are bound separately to GSX or Diagnostics. Cookies are restored into isolated browser contexts and those contexts close after each request. App disconnect clears that service's browser token; it does not revoke Apple's session. Rotating the deployment encryption key invalidates all app tokens.
+Sessions use authenticated encryption and 30-minute expiry, renewed on successful requests for that service. Tokens are bound separately to GSX or Diagnostics. Cookies are restored into isolated browser contexts and those contexts close after each request. App disconnect clears both browser tokens and all results; it does not revoke Apple's session. Rotating the deployment encryption key invalidates all app tokens.
 
 ## Platform references
 

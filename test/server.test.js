@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from '../src/server.js';
 import { createHandler, withSession } from '../src/handler.js';
-import { AppError } from '../src/core.js';
+import { AppError, launchUrl } from '../src/core.js';
+import { openSession } from '../src/session-token.js';
 
 const cookies=[{name:'session',value:'fake-apple-session',domain:'diagnostics.apple.com',path:'/'}];
 function driver(){return {close:async()=>{},cookies:async()=>cookies,latest:async serial=>{
@@ -91,4 +92,63 @@ test('timeout closes the per-request browser context and returns a specific erro
   const fake={close:async()=>{closed=true;stop(new Error('closed'));}};
   await assert.rejects(withSession(async()=>fake,()=>pending,15),e=>e.code==='REPORT_TIMEOUT');
   assert.equal(closed,true);
+});
+
+test('one GSX connection returns separate verified tokens and preserves GSX when Diagnostics fails',async t=>{
+  const env={VERCEL:'1',SESSION_ENCRYPTION_KEY:'ab'.repeat(32)};
+  for(const [name,value] of Object.entries(env)){
+    const previous=process.env[name];process.env[name]=value;
+    t.after(()=>{if(previous===undefined)delete process.env[name];else process.env[name]=previous;});
+  }
+  const origin='https://diagmagic.sandwich.codes';
+  const gsxCookies=[{name:'gsx-session',value:'private-gsx-cookie',domain:'gsx2.apple.com',path:'/'}];
+  const launch=launchUrl('12345678-1234-1234-1234-123456789abc');
+  let opened=0,closed=0,handoffs=0,diagnosticsOpened=0,diagnosticsClosed=0,failHandoff=false,failGsx=false,failDiagnostics=false;
+  const Driver={connect:async url=>{
+    assert.equal(url,launch);diagnosticsOpened++;
+    if(failDiagnostics)throw new AppError('SESSION_EXPIRED','Diagnostics expired.',401);
+    return {cookies:async()=>cookies,close:async()=>{diagnosticsClosed++;}};
+  }};
+  const GsxDriver={connect:async credential=>{
+    assert.equal(credential,'one-gsx-request');opened++;
+    if(failGsx)throw new AppError('SESSION_EXPIRED','GSX expired.',401);
+    return {cookies:async()=>gsxCookies,close:async()=>{closed++;},diagnosticsLaunchUrl:async()=>{
+      handoffs++;if(failHandoff)throw new Error('Internal error with private launch details');return launch;
+    }};
+  }};
+  const handler=createHandler(Driver,GsxDriver);
+  async function request(requestOrigin=origin,path='/api/connect-all'){
+    let status,body;
+    await handler({method:'POST',url:path,body:{credential:'one-gsx-request'},headers:{origin:requestOrigin,host:'diagmagic.sandwich.codes','content-type':'application/json','x-diagnostics-request':'diagnostics-desk'}},
+      {setHeader(){},writeHead(value){status=value;},end(value){body=JSON.parse(value);}});
+    return {status,body};
+  }
+  const result=await request();assert.equal(result.status,200);
+  assert.equal(result.body.gsx.connected,true);assert.equal(result.body.diagnostics.connected,true);
+  assert.deepEqual(openSession(result.body.gsx.sessionToken,origin,Date.now(),'gsx'),gsxCookies);
+  assert.deepEqual(openSession(result.body.diagnostics.sessionToken,origin),cookies);
+  assert.throws(()=>openSession(result.body.gsx.sessionToken,origin),e=>e.code==='SESSION_EXPIRED');
+  assert.throws(()=>openSession(result.body.diagnostics.sessionToken,origin,Date.now(),'gsx'),e=>e.code==='SESSION_EXPIRED');
+  assert.doesNotMatch(JSON.stringify(result.body),/private-gsx-cookie|fake-apple-session/);
+  assert.equal(opened,1);assert.equal(closed,1);assert.equal(handoffs,1);
+  assert.equal(diagnosticsOpened,1);assert.equal(diagnosticsClosed,1);
+  failHandoff=true;
+  const partial=await request(origin,'/api/index?route=connect-all');
+  assert.equal(partial.status,200);assert.equal(partial.body.gsx.connected,true);
+  assert.equal(partial.body.diagnostics.connected,false);assert.equal(partial.body.diagnostics.sessionToken,undefined);
+  assert.equal(partial.body.diagnostics.error.code,'DIAGNOSTICS_HANDOFF');
+  assert.doesNotMatch(JSON.stringify(partial.body),/private launch details/);
+  assert.deepEqual(openSession(partial.body.gsx.sessionToken,origin,Date.now(),'gsx'),gsxCookies);
+  assert.equal(closed,2);
+  assert.equal(diagnosticsOpened,1);
+  failHandoff=false;failDiagnostics=true;
+  const rejected=await request();assert.equal(rejected.status,200);
+  assert.equal(rejected.body.gsx.connected,true);assert.equal(rejected.body.diagnostics.connected,false);
+  assert.equal(rejected.body.diagnostics.sessionToken,undefined);assert.equal(closed,3);
+  failGsx=true;
+  const expired=await request();assert.equal(expired.status,401);assert.equal(expired.body.gsx,undefined);
+  assert.equal(handoffs,3);
+  assert.equal((await request('https://attacker.example')).status,403);assert.equal(opened,4);
+  delete process.env.SESSION_ENCRYPTION_KEY;
+  assert.equal((await request()).status,503);assert.equal(opened,4);
 });

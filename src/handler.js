@@ -50,12 +50,27 @@ export function createHandler(Driver=AppleSession,GsxDriver=GsxSession){
       if(req.method!=='POST')throw new AppError('METHOD','Use POST for this endpoint.',405);
       const origin=originFor(req),url=new URL(req.url,origin);
       const route=url.pathname==='/api/index'?url.searchParams.get('route'):url.pathname.replace(/^\/api\//,'');
-      if(!['connect','report','gsx-connect','find-my'].includes(route))throw new AppError('NOT_FOUND','This endpoint was not found.',404);
+      if(!['connect-all','connect','report','gsx-connect','find-my'].includes(route))throw new AppError('NOT_FOUND','This endpoint was not found.',404);
       const body=await readBody(req);let result;
       const gsx=['gsx-connect','find-my'].includes(route),service=gsx?'gsx':'diagnostics';
       const SelectedDriver=gsx?GsxDriver:Driver;
       const seal=cookies=>sealSession(cookies,origin,Date.now(),service);
-      if(route==='connect'||route==='gsx-connect'){
+      if(route==='connect-all'){
+        // Validate configuration before opening Apple. A failed Diagnostics
+        // hand-off must not discard an otherwise usable GSX connection.
+        seal([]);
+        result=await withSession(()=>GsxDriver.connect(body.credential),async driver=>{
+          let diagnostics;
+          try{
+            const launch=await driver.diagnosticsLaunchUrl();
+            diagnostics=await withSession(()=>Driver.connect(launch),async session=>({connected:true,...sealSession(await session.cookies(),origin)}),120_000);
+          }catch{
+            diagnostics={connected:false,error:{code:'DIAGNOSTICS_HANDOFF',message:'GSX is connected for Find My, but Diagnostics could not connect automatically. Use a fresh Diagnostics request or launch link below.'}};
+          }
+          const gsx={connected:true,...sealSession(await driver.cookies(),origin,Date.now(),'gsx')};
+          return {gsx,diagnostics};
+        });
+      }else if(route==='connect'||route==='gsx-connect'){
         seal([]);
         result=await withSession(()=>SelectedDriver.connect(body.credential),async driver=>({connected:true,...seal(await driver.cookies())}));
       }else{
