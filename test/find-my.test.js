@@ -9,12 +9,12 @@ const checkedAt='2026-12-08T00:00:00.000Z';
 const serials=['DEVICE0001','DEVICE0002','DEVICE0003'];
 const result=(serial,findMyStatus)=>({serial,findMyStatus,checkedAt});
 
-test('Find My CSV keeps one device per row and distinguishes not flagged from unavailable and failed checks',async()=>{
+test('Find My CSV uses the requested GSX off label and distinguishes unavailable and failed checks',async()=>{
   const job=await checkFindMyBatch(serials,{lookup:async serial=>result(serial,['on','not_flagged','unavailable'][serials.indexOf(serial)])});
   const rows=[...job.results,{serial:'DEVICE0004',status:'error',message:'=unsafe, "quoted"'}];
   const {data,errors}=Papa.parse(findMyCsvFor(rows),{header:true});
   assert.deepEqual(errors,[]);
-  assert.deepEqual(data.map(r=>r.find_my_status),['On','Not flagged','Unavailable','Not checked']);
+  assert.deepEqual(data.map(r=>r.find_my_status),['On','Confirmed OFF via GSX','Unavailable','Not checked']);
   assert.deepEqual(data.map(r=>r.lookup_status),['complete','complete','unavailable','error']);
   assert.equal(data[0].checked_at_utc,checkedAt);
   assert.equal(data[3].checked_at_utc,'');
@@ -46,12 +46,12 @@ test('Find My batches reject mismatched serials, missing timestamps and unrecogn
   assert.ok(data.every(r=>r.find_my_status==='Not checked'));
 });
 
-test('observed GSX warning means On; its absence is not an explicit Off result',()=>{
+test('recognised GSX responses without a Find My warning use the off label; incomplete responses remain unavailable',()=>{
   const actions={repairId:{create:true,update:false}};
   const description='Find My Device is active. Find My Device must be turned off for non-accessory repairs. See OP1395 for details.';
   assert.deepEqual(findMyFromEligibility({actions,messages:[{code:'WARNING',description,severity:'INFO'}]}),{findMyStatus:'on',message:description});
   assert.equal(findMyFromEligibility({actions}).findMyStatus,'not_flagged');
-  assert.match(findMyFromEligibility({actions,messages:[]}).message,/not an explicit confirmation/);
+  assert.equal(findMyFromEligibility({actions,messages:[]}).message,'GSX returned no active Find My warning.');
   for(const body of [null,{}, {activationDetails:{unlocked:true}}, {actions,messages:'bad'},
     {actions,messages:[{description:'Find My status is unavailable',severity:'INFO'}]},
     {actions,errors:[{message:'No access'}]}, {actions,messages:[{description:'Lookup failed',severity:'ERROR'}]}])

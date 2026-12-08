@@ -45,7 +45,7 @@ The server fetches fresh GSX account context from `/api/launch`, verifies the re
 Results mean:
 
 - **On:** GSX returned the explicit “Find My Device is active” warning, which refers to OP1395.
-- **Not flagged:** GSX returned a recognised eligibility response without an active Find My warning. This is **not an explicit confirmation that Find My is off**.
+- **Confirmed OFF via GSX:** GSX returned a recognised eligibility response without an active Find My warning.
 - **Unavailable:** GSX returned an unrecognised or inconclusive eligibility response. No status is inferred from carrier unlock, repair mode, enrolment or diagnostics.
 - **Not checked:** the lookup failed, was cancelled or was not processed after the batch stopped. The explanation is included.
 

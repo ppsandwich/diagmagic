@@ -85,11 +85,11 @@ try{
   releaseFindMy();
   await page.locator('#find-my-download').waitFor({state:'visible'});
   assert.equal(await page.evaluate(()=>window.firstFindMyRow===document.querySelector('#find-my-body tr')),true);
-  assert.deepEqual(await page.locator('#find-my-body .badge').allTextContents(),['On','Not flagged']);
+  assert.deepEqual(await page.locator('#find-my-body .badge').allTextContents(),['On','Confirmed OFF via GSX']);
   assert.equal(await page.locator('#find-my-download').getAttribute('download'),'Find My - Results.csv');
   assert.equal(await page.locator('#download-csv').getAttribute('href'),diagnosticsUrl);
   const csv=await page.evaluate(async()=>fetch(document.getElementById('find-my-download').href).then(r=>r.text()));
-  assert.match(csv,/DEVICE0001,On/);assert.match(csv,/DEVICE0002,Not flagged/);
+  assert.match(csv,/DEVICE0001,On/);assert.match(csv,/DEVICE0002,Confirmed OFF via GSX/);
   assert.doesNotMatch(csv,/pass_fail|report_date/);
   // Restarting hides the previous export; failed devices also appear before
   // the final request completes, and remain in the finished batch's CSV.

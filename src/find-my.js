@@ -1,6 +1,6 @@
 import Papa from 'papaparse';
 
-export const FIND_MY_LABELS = Object.freeze({on:'On',not_flagged:'Not flagged',unavailable:'Unavailable'});
+export const FIND_MY_LABELS = Object.freeze({on:'On',not_flagged:'Confirmed OFF via GSX',unavailable:'Unavailable'});
 
 export function findMyFromEligibility(body) {
   const unavailable={findMyStatus:'unavailable',message:'GSX did not return a recognised eligibility result. Find My status could not be determined.'};
@@ -14,7 +14,7 @@ export function findMyFromEligibility(body) {
   if (messages.some(m=>/find\s*my|activation\s*lock/i.test(m.description) || m.severity==='ERROR')) return unavailable;
   const action=body.actions?.repairId;
   if (typeof action?.create!=='boolean' || typeof action?.update!=='boolean') return unavailable;
-  return {findMyStatus:'not_flagged',message:'GSX returned no active Find My warning. This is not an explicit confirmation that Find My is off.'};
+  return {findMyStatus:'not_flagged',message:'GSX returned no active Find My warning.'};
 }
 
 // Find My is independent of diagnostic pass/fail and carrier unlock status.
