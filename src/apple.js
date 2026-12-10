@@ -4,6 +4,7 @@ import { AppError, validateReport, reportDate, filename } from './core.js';
 import { sessionInput } from './session-input.js';
 import { batteryFromDetails } from './battery.js';
 import { diagnosticNotesFromDetails } from './diagnostic-notes.js';
+import { EXTERNAL_HISTORY_QUERY, externalHistoryPage } from './external-history.js';
 
 export class AppleSession {
   static async connect(value) {
@@ -48,7 +49,7 @@ export class AppleSession {
           headers:{'Content-Type':'application/json', ...(auth ? {'X-CSRF-Token':auth.csrf} : {})},
           body:JSON.stringify({accessToken:auth?.accessToken,userAgent:navigator.userAgent,body}) });
         const contentType = r.headers.get('content-type') || '';
-        if (!contentType.includes('json')) return {status:401};
+        if (!contentType.includes('json')) return {status:r.ok ? 401 : r.status};
         return {status:r.status, data:await r.json()};
       } finally { clearTimeout(timeout); }
     }, {endpoint,body,auth:authenticated ? this.auth : null});
@@ -62,6 +63,50 @@ export class AppleSession {
     return response.data.body;
   }
   async history(serial) {
+    const summaries=new Map((await this.serviceHistory(serial)).map(row=>[String(row.sessionSuiteId),row]));
+    for(const row of await this.externalHistory(serial))summaries.set(String(row.sessionSuiteId),row);
+    if(summaries.size>1000)throw new AppError('HISTORY_LIMIT','This device has more than 1,000 diagnostic sessions. The latest Customer report could not be safely confirmed.',422);
+    return [...summaries.values()];
+  }
+  async externalHistory(serial) {
+    // Use Apple's configured external channels, including on-device diagnostics
+    // (odd), with the same fallback as the Diagnostics interface.
+    const configured=await this.page.evaluate(()=>window.getClientConfiguration?.externalChannelIDs ?? 'wbd,odd');
+    if(typeof configured!=='string' || !configured.trim())
+      throw new AppError('HISTORY_SCHEMA','Apple’s external diagnostic channels could not be read.',502);
+    const channels=[...new Set(configured.split(',').map(value=>value.trim().toLowerCase()).filter(Boolean))];
+    const summaries=new Map();
+    let timestamp=Date.now()+1000;
+    for(let page=0;page<20;page++){
+      const {rows,canLoadMore}=externalHistoryPage(await this.externalHistoryRequest(serial,timestamp,channels),serial);
+      for(const row of rows)summaries.set(row.sessionSuiteId,row);
+      if(!canLoadMore)return [...summaries.values()];
+      const oldest=Math.min(...rows.map(row=>row.timeCreated));
+      if(!rows.length || oldest>=timestamp)
+        throw new AppError('HISTORY_INCOMPLETE','Apple’s external history could not be fully read. The latest report was not assumed.',502);
+      timestamp=oldest-1;
+    }
+    throw new AppError('HISTORY_LIMIT','This device has more than 1,000 external diagnostic sessions. The latest Customer report could not be safely confirmed.',422);
+  }
+  async externalHistoryRequest(serial,timestamp,channels,retry=true) {
+    const response=await this.page.evaluate(async({auth,query,variables})=>{
+      if(location.origin!=='https://diagnostics.apple.com')return {status:401};
+      const r=await fetch('/dc/data/graphql?OpName=get-session-suite-status-summaries-for-device',{
+        method:'POST',signal:AbortSignal.timeout(30_000),
+        headers:{'Content-Type':'application/json','X-CSRF-Token':auth.csrf},
+        body:JSON.stringify({operationName:'GetSessionSuiteStatusSummariesForDevice',query,variables})
+      });
+      if(!r.headers.get('content-type')?.includes('json'))return {status:r.ok?401:r.status};
+      return {status:r.status,data:await r.json()};
+    },{auth:this.auth,query:EXTERNAL_HISTORY_QUERY,variables:{serialNumber:serial,startTime:String(timestamp),pageSize:51,filterValues:channels}});
+    if(response.status===406 && retry){await this.identity();return this.externalHistoryRequest(serial,timestamp,channels,false);}
+    if([401,403,406].includes(response.status))throw new AppError('SESSION_EXPIRED','Your Diagnostics session has expired. Reconnect to GSX and try again.',401);
+    if(response.status===429)throw new AppError('RATE_LIMIT','Apple is limiting requests. Wait before trying the batch again.',429);
+    if(response.status!==200 || !response.data?.data || response.data.errors?.length)
+      throw new AppError('APPLE_RESPONSE','Apple could not return external diagnostic history. No older report was substituted.',502);
+    return response.data.data;
+  }
+  async serviceHistory(serial) {
     let timestamp = Date.now() + 1000;
     const summaries = new Map();
     for (let page = 0; page < 20; page++) {

@@ -27,10 +27,37 @@ test('latest compares actual report dates rather than history order or suite tim
 });
 test('pagination reads all pages and rejects non-advancing cursors',async()=>{
   const session=new AppleSession(null);let calls=0;
+  session.externalHistory=async()=>[];
   session.post=async()=>({sessionSuiteStatusSummaries:[{sessionSuiteId:String(++calls),timeCreated:300-calls*100}],canLoadMore:calls===1});
   assert.equal((await session.history(serial)).length,2);
   session.post=async()=>({sessionSuiteStatusSummaries:[{sessionSuiteId:'same',timeCreated:100}],canLoadMore:true});
   await assert.rejects(session.history(serial),/fully read/);
+});
+test('history includes failed external runs and selects their newer Customer report',async()=>{
+  const session=new AppleSession(null);session.identity=async()=>{};
+  session.page={evaluate:async()=>({})};
+  const external={sessionId:'external-session',sessionSuiteId:'external-suite',sessionSuiteState:'FAILED',timeCreated:200,channelID:'odd'};
+  const service={sessionId:'service-session',sessionSuiteId:'service-suite',sessionSuiteState:'PASSED',timeCreated:100};
+  session.serviceHistory=async()=>[service];session.externalHistory=async()=>[external];
+  session.post=async(endpoint,body)=>{
+    if(endpoint==='get-session-suite-details'){
+      assert.equal(body.sessionSuiteId,'external-suite');
+      return {sessionSummary:{sessionId:external.sessionId,uutDevices:[{serialNumber:serial}]},
+        sessionSuiteStatus:{sessionSuiteSummary:{sessionSuiteId:external.sessionSuiteId}},sessionSuiteDetailsCategories:[]};
+    }
+    return report(body.sessionSuiteId==='external-suite'?2000:1000);
+  };
+  session.render=async(_,selected)=>selected;
+  assert.equal((await session.latest(serial)).suite.sessionSuiteId,'external-suite');
+  session.serviceHistory=async()=>[];
+  assert.equal((await session.latest(serial)).suite.sessionSuiteId,'external-suite');
+});
+test('external history failure cannot silently substitute a service-provider report',async()=>{
+  const session=new AppleSession(null);session.identity=async()=>{};
+  session.serviceHistory=async()=>[{sessionSuiteId:'old',sessionSuiteState:'PASSED',timeCreated:100}];
+  session.externalHistory=async()=>{throw new Error('external history unavailable');};
+  session.render=async()=>assert.fail('An incomplete history must not select a report');
+  await assert.rejects(session.latest(serial),/external history unavailable/);
 });
 test('an unknown history state blocks an unverified latest claim',async()=>{
   const session=new AppleSession(null);session.identity=async()=>{};session.history=async()=>[{sessionSuiteState:'NEW_APPLE_STATE'}];

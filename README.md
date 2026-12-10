@@ -55,6 +55,8 @@ Results mean:
 
 PDF filenames are `<Serial> - Diagnostics - <YYYY-MM-DD>.pdf`. Dates use the Customer report's date in `Australia/Melbourne`, not the download date. One successful PDF downloads directly; multiple successful PDFs download as `Diagnostics - Reports.zip`. Failed or missing devices remain in the CSV without invented PDFs.
 
+Report selection searches both service-provider and external diagnostic history, including on-device Mac Resource Inspector runs. Completed failures are eligible. The newest actual Customer report date across both sources determines the export; a history request failure stops selection rather than silently substituting an older report.
+
 The CSV contains one row per serial number. Test columns include every category found across the batch; a blank cell means that category was not reported for that device. Columns appear in the order first encountered:
 
 | Column | Meaning |
