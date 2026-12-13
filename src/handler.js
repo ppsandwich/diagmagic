@@ -50,7 +50,7 @@ export function createHandler(Driver=AppleSession,GsxDriver=GsxSession){
       if(req.method!=='POST')throw new AppError('METHOD','Use POST for this endpoint.',405);
       const origin=originFor(req),url=new URL(req.url,origin);
       const route=url.pathname==='/api/index'?url.searchParams.get('route'):url.pathname.replace(/^\/api\//,'');
-      if(!['connect-all','connect','report','gsx-connect','find-my'].includes(route))throw new AppError('NOT_FOUND','This endpoint was not found.',404);
+      if(!['connect-all','connect','report','gsx-connect','find-my','mri-start'].includes(route))throw new AppError('NOT_FOUND','This endpoint was not found.',404);
       const body=await readBody(req);let result;
       const gsx=['gsx-connect','find-my'].includes(route),service=gsx?'gsx':'diagnostics';
       const SelectedDriver=gsx?GsxDriver:Driver;
@@ -79,8 +79,13 @@ export function createHandler(Driver=AppleSession,GsxDriver=GsxSession){
         const {serials}=normaliseSerials([body.serial]);
         result=await withSession(()=>SelectedDriver.restore(cookies),async(driver,cancelled)=>{
           if(gsx)return {result:await driver.lookup(serials[0]),...seal(await driver.cookies())};
+          if(route==='mri-start')return {run:await driver.startMri(serials[0]),...seal(await driver.cookies())};
           const {pdf,...report}=await driver.latest(serials[0],cancelled);
           return {report:{...report,pdfBase64:pdf.toString('base64')},...seal(await driver.cookies())};
+        }).catch(error=>{
+          if(route==='mri-start' && (error.code==='REPORT_TIMEOUT' || !(error instanceof AppError)))
+            throw new AppError('MRI_START_UNCONFIRMED','The MRI request could not finish. AST may have accepted it; check AST before starting another run.',502);
+          throw error;
         });
       }
       const encoded=JSON.stringify(result);

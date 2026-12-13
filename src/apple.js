@@ -5,6 +5,7 @@ import { sessionInput } from './session-input.js';
 import { batteryFromDetails } from './battery.js';
 import { diagnosticNotesFromDetails } from './diagnostic-notes.js';
 import { EXTERNAL_HISTORY_QUERY, externalHistoryPage } from './external-history.js';
+import { startMri } from './mri.js';
 
 export class AppleSession {
   static async connect(value) {
@@ -32,6 +33,25 @@ export class AppleSession {
     }
   }
   constructor(context) { this.context = context; }
+  async startMri(serial) { return startMri(this,serial); }
+  async mriGraphql(endpoint,operationName,query,variables,retry=true) {
+    const response=await this.page.evaluate(async({endpoint,operationName,query,variables,auth})=>{
+      if(location.origin!=='https://diagnostics.apple.com')return {status:401};
+      const r=await fetch('/dc/data/graphql?OpName='+endpoint,{
+        method:'POST',signal:AbortSignal.timeout(30_000),
+        headers:{'Content-Type':'application/json','X-CSRF-Token':auth.csrf},
+        body:JSON.stringify({operationName,query,variables})
+      });
+      if(!r.headers.get('content-type')?.includes('json'))return {status:r.ok?401:r.status};
+      return {status:r.status,data:await r.json()};
+    },{endpoint,operationName,query,variables,auth:this.auth});
+    if(response.status===406 && retry){await this.identity();return this.mriGraphql(endpoint,operationName,query,variables,false);}
+    if([401,403,406].includes(response.status))throw new AppError('SESSION_EXPIRED','Your Diagnostics session expired. Reconnect before submitting more MRI requests.',401);
+    if(response.status===429)throw new AppError('RATE_LIMIT','Apple is limiting requests. Wait before submitting more MRI requests.',429);
+    if(response.status!==200 || !response.data?.data || response.data.errors?.length)
+      throw new AppError('APPLE_RESPONSE','AST could not process the MRI request.',502);
+    return response.data.data;
+  }
   async cookies(){return this.context.cookies('https://diagnostics.apple.com/');}
   async close() { await this.context.close(); }
   async identity() {

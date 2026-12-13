@@ -1,6 +1,6 @@
 # DiagMagic
 
-Collect Apple Customer diagnostic reports and check GSX for active Find My warnings. Accepts single serials, pasted batches or CSV files, and exports the latest available report for each device as an original Apple PDF. Multiple PDFs download as a ZIP; a diagnostics CSV records every displayed category result. Find My checks have their own results table and CSV.
+Submit MRI requests in AST, collect Apple Customer diagnostic reports and check GSX for active Find My warnings. Accepts single serials, pasted batches or CSV files, and exports the latest available report for each device as an original Apple PDF. Multiple PDFs download as a ZIP; a diagnostics CSV records every displayed category result. Find My checks have their own results table and CSV.
 
 This package supports **Vercel** and local development. The navbar has been removed. Start with [DEPLOYMENT.md](DEPLOYMENT.md) to deploy.
 
@@ -16,7 +16,7 @@ npm start
 
 Open **http://127.0.0.1:4317**. `npm start` builds the frontend before starting the local server. Local sessions use an ephemeral encryption key unless `SESSION_ENCRYPTION_KEY` is set; restarting invalidates them. No database or cloud account is required for local use.
 
-## Connect once, then run either check
+## Connect once, then choose an action
 
 1. Sign in to GSX in Chrome or Edge.
 2. In the **GSX tab**, open **Developer Tools → Network**, then reload.
@@ -24,7 +24,7 @@ Open **http://127.0.0.1:4317**. `npm start` builds the frontend before starting 
 4. Right-click the request → **Copy → Copy as cURL (bash)** (sometimes labelled **Copy as cURL**).
 5. Paste into **GSX session request** in your trusted app deployment, then select **Connect services**. Do not execute the command or share it in chat.
 6. Confirm that both **GSX connected** and **Diagnostics connected** appear.
-7. Paste serial numbers or upload a CSV. Select **Collect reports** or **Check Find My**.
+7. Paste serial numbers or upload a CSV. Select **Collect reports**, **Check Find My** or **Run MRI**.
 
 The importer treats the command as text and extracts only cookies for the exact GSX origin. It never executes cURL or replays the copied request body. A copied GSX `/api/product/eligibility` or `/api/repair/product/details` request also works.
 
@@ -50,6 +50,14 @@ Results mean:
 - **Not checked:** the lookup failed, was cancelled or was not processed after the batch stopped. The explanation is included.
 
 `Find My - Results.csv` contains one row per serial with `serial_number`, `find_my_status`, `checked_at_utc`, `lookup_status` and `details`. The UI displays successful check times in Melbourne time; CSV times are UTC. These are check times, not diagnostic report dates. Status can change after a check. Formula-like CSV values are escaped. Find My results are not added to the diagnostics CSV or PDF ZIP.
+
+## Submit MRI
+
+With Diagnostics connected, select **Run MRI** to submit a test for each serial. Devices do not need to be connected or in diagnostics mode yet. Each row shows **MRI ready** as soon as AST acknowledges the request; the app immediately moves to the next serial without waiting for the device or test completion. This status confirms submission, not a pass or a completed report. Connect the devices to Apple diagnostics afterwards, and use **Collect reports** when their tests have finished.
+
+The server opens the device's AST session, reads its available suites and selects the exact **Mac Resource Inspector** or **Mobile Resource Inspector** entry. It submits the same GraphQL operation used by the AST console and requires a returned run identifier before reporting readiness. An MRI already queued or running in the same session is acknowledged without starting a duplicate. Other active tests, unavailable MRI suites and sessions owned by another technician are reported per device. Launch requests are never automatically retried after an uncertain response.
+
+Keep the tab open until submission ends. **Cancel remaining** finishes the current request and skips the rest; it does not cancel accepted tests in AST. Expired sessions and rate limits stop further submissions. MRI uses the existing Diagnostics connection and has its own progress table; report and Find My exports remain separate.
 
 ## Exports
 
@@ -84,10 +92,11 @@ Battery readings come from the historical session selected for the PDF, not the 
 ## Vercel architecture
 
 - Static HTML/CSS and bundled browser JavaScript are built into `dist/`.
-- `api/index.js` serves `/api/connect-all`, `/api/connect`, `/api/report`, `/api/gsx-connect` and `/api/find-my` as a Node.js function.
+- `api/index.js` serves `/api/connect-all`, `/api/connect`, `/api/report`, `/api/gsx-connect`, `/api/find-my` and `/api/mri-start` as a Node.js function.
 - The combined connection returns a separate result for each service. A failed GSX connection stops the hand-off; a failed Diagnostics hand-off preserves the verified GSX session. The older individual connection endpoints remain available.
 - Connection validates Apple access, then returns a short-lived AES-256-GCM encrypted session token. Only the server can decrypt its Apple cookies. Tokens are bound to the app origin and service, so a GSX token cannot be used for Diagnostics or vice versa. They are held in browser memory, never localStorage or a URL.
 - Each report request restores a fresh isolated Chromium context, validates Apple access, finds and prints one report, then closes that context. It returns the PDF and a renewed token. No persistent process, shared in-memory job map or post-response background task is required.
+- Each MRI request restores a Diagnostics context, submits one serial and returns AST's acknowledgement with a renewed token. AST owns the pending test; no server process waits for the device to connect.
 - Find My requests use a separate isolated context's HTTP client with GSX cookies, fixed endpoints and redirects disabled. Each completed lookup returns a renewed GSX token and closes the context.
 - The browser creates the ZIP and CSV. They do not pass through a single large Vercel download response.
 - `@sparticuz/chromium` supplies the serverless binary; `playwright-core` drives it. No browser download happens during a function request.

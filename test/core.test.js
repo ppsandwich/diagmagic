@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import Papa from 'papaparse';
-import { launchUrl, parseInput, csvFor, validateReport, filename } from '../src/core.js';
+import { launchUrl, parseInput, csvFor, validateReport, filename, diagnosticTotals } from '../src/core.js';
 const serial='G044D639LC';
 const uuid='12345678-1234-1234-1234-123456789abc';
 
@@ -84,6 +84,7 @@ test('CSV summary counts repeated results and explicit warnings, excluding Power
   const {data,errors}=Papa.parse(csvFor([{serial,status:'complete',parts}]),{header:true});
   assert.deepEqual(errors,[]);
   assert.equal(data[0]['Diagnostic results'],'2 passed, 2 warnings, 1 failed');
+  assert.deepEqual(diagnosticTotals(parts),{passed:2,warnings:2,failed:1,categories:5});
   assert.equal(data[0]['Power Port'],'PASS');assert.equal(data[0]['Power Port (2)'],'WARNING');
   assert.equal(data[0]['Software (3)'],'FAIL');
 });
@@ -92,6 +93,7 @@ test('CSV summary leaves unsuccessful devices blank and shows zero counts for ex
   results.push({serial,status:'complete',parts:[{name:'Software',outcome:'FAIL'},{name:'Power Port',outcome:'PASS'}]});
   const {data}=Papa.parse(csvFor(results),{header:true});
   assert.deepEqual(data.map(row=>row['Diagnostic results']),['','','','','0 passed, 0 warnings, 0 failed']);
+  assert.deepEqual(diagnosticTotals(results.at(-1).parts),{passed:0,warnings:0,failed:0,categories:0});
 });
 test('schema mismatch never becomes a pass result',()=>{
   const body={deviceInfo:{serialNumber:serial},results:{date:1796016523273,categoryListWithNoIssues:['Battery'],categoryAndIssues:[]}};

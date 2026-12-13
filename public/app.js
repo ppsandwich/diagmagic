@@ -1,12 +1,14 @@
-import { parseInput } from '../src/core.js';
+import { parseInput, diagnosticTotals } from '../src/core.js';
 import { collectBatch } from './batch.js';
 import { reportDownload, csvDownload, findMyDownload } from './downloads.js';
 import { checkFindMyBatch } from './find-my-batch.js';
 import { FIND_MY_LABELS } from '../src/find-my.js';
+import { runMriBatch } from './mri-batch.js';
 const $=id=>document.getElementById(id);
 let connected=false,busy=false,format='paste',csvText='',parsed=null,parseVersion=0;
 let sessionToken=null,expiresAt=0,cancelled=false;
 let gsxConnected=false,gsxSessionToken=null,gsxExpiresAt=0,findMyCancelled=false;
+let mriCancelled=false;
 const objectUrls=new Map();
 function fileUrl(key,file){if(!objectUrls.has(key))objectUrls.set(key,URL.createObjectURL(new Blob([file.data],{type:file.type})));return objectUrls.get(key);}
 async function api(path,options={}) {
@@ -18,6 +20,7 @@ async function api(path,options={}) {
 function notice(message=''){$('notice').textContent=message;$('notice').hidden=!message;}
 function controls(){
   $('run').disabled=!connected||busy||!parsed?.serials?.length;
+  $('mri-run').disabled=!connected||busy||!parsed?.serials?.length;
   $('connect').disabled=busy;
   $('credential').disabled=busy;
   $('disconnect').disabled=busy;
@@ -95,7 +98,7 @@ $('disconnect').addEventListener('click',()=>{
   connected=false;sessionToken=null;expiresAt=0;
   gsxConnected=false;gsxSessionToken=null;gsxExpiresAt=0;
   $('credential').value='';$('diagnostics-credential').value='';$('diagnostics-fallback').open=false;
-  resetResults();resetFindMy();notice();controls();
+  resetResults();resetFindMy();resetMri();notice();controls();
 });
 function resetResults(){
   for(const [key,url] of objectUrls){if(key==='find-my-csv')continue;URL.revokeObjectURL(url);objectUrls.delete(key);}
@@ -141,9 +144,9 @@ function renderJob(job){
     const tr=document.createElement('tr');tr.append(cell(result.serial,'serial-cell'),cell(result.date||'—'));
     const outcome=cell(''),badge=document.createElement('span');badge.className='badge';
     if(result.status==='complete'){
-      const issues=result.parts.filter(p=>p.outcome==='FAIL').length;
+      const totals=diagnosticTotals(result.parts),issues=totals.failed+totals.warnings;
       badge.textContent=issues?`${issues} categor${issues===1?'y':'ies'} with issues`:'No issues found';if(issues)badge.classList.add('issue');
-      outcome.append(badge);const detail=document.createElement('span');detail.className='result-detail';detail.textContent=`${result.parts.filter(p=>p.outcome==='PASS').length} passed · ${result.parts.length} categories`;outcome.append(detail);
+      outcome.append(badge);const detail=document.createElement('span');detail.className='result-detail';detail.textContent=`${totals.passed} passed · ${totals.categories} categories`;outcome.append(detail);
     }else{badge.classList.add('error');badge.textContent=({no_report:'No report',cancelled:'Cancelled',not_processed:'Not processed',error:'Could not export'})[result.status]||result.status;outcome.append(badge);const detail=document.createElement('span');detail.className='result-detail';detail.textContent=result.message;outcome.append(detail);}
     tr.append(outcome);const download=cell('');
     if(result.status==='complete'){const a=document.createElement('a');a.href=fileUrl(result.serial,{data:result.pdf,type:'application/pdf'});a.className='pdf-link';a.textContent='Download PDF';a.download=result.filename;download.append(a);}else download.textContent='—';
@@ -213,6 +216,61 @@ function renderFindMy(job){
   if(!running&&job.results.length){const file=findMyDownload(job.results);$('find-my-download').href=fileUrl('find-my-csv',file);$('find-my-download').download=file.name;}
   if(!running&&job.results.some(r=>r.code==='SESSION_EXPIRED')){
     gsxConnected=false;gsxSessionToken=null;notice('Your GSX session expired. Download the Find My results, then connect services again to check the remaining devices.');controls();
+  }
+}
+function resetMri(){
+  $('mri-body').replaceChildren();$('mri-empty').hidden=false;
+  for(const id of ['mri-table-wrap','mri-progress-wrap','mri-cancel'])$(id).hidden=true;
+}
+$('mri-run').addEventListener('click',async()=>{
+  if(!parsed?.serials?.length||busy)return;
+  if(!sessionToken||Date.now()>=expiresAt){connected=false;sessionToken=null;notice('Your Diagnostics session expired. Connect again before running MRI.');controls();return;}
+  notice();busy=true;mriCancelled=false;resetMri();controls();
+  try{
+    const request=async(path,body)=>{
+      try{
+        const data=await api(path,{method:'POST',body:JSON.stringify({...body,sessionToken})});
+        sessionToken=data.sessionToken;expiresAt=data.expiresAt;return data.run;
+      }catch(error){
+        if(!error.code)error.message='The MRI request could not be confirmed. Check AST before submitting this serial again.';
+        throw error;
+      }
+    };
+    await runMriBatch([...parsed.serials],{
+      start:serial=>request('/api/mri-start',{serial}),
+      onProgress:renderMri,isCancelled:()=>mriCancelled
+    });
+  }catch(error){notice(error.message);}
+  finally{busy=false;$('mri-run').textContent='Run MRI';controls();}
+});
+$('mri-cancel').addEventListener('click',()=>{
+  mriCancelled=true;$('mri-cancel').disabled=true;$('mri-cancel').textContent='Finishing current request…';
+});
+function renderMri(job){
+  const running=job.status==='running';busy=running;controls();
+  $('mri-run').textContent=running?'Submitting MRI…':'Run MRI';
+  $('mri-empty').hidden=true;$('mri-progress-wrap').hidden=false;$('mri-table-wrap').hidden=false;
+  $('mri-progress').max=job.total;$('mri-progress').value=job.finished;
+  $('mri-progress-count').textContent=`${job.finished} / ${job.total}`;
+  const ready=job.results.filter(result=>result.status==='ready').length;
+  $('mri-progress-label').textContent=running?(job.current?`${ready} MRI ready · submitting ${job.current}…`:'Starting MRI batch…'):
+    `${ready} of ${job.total} MRI sessions ready${job.cancelled?' · batch cancelled':''}`;
+  $('mri-cancel').hidden=!running;$('mri-cancel').disabled=mriCancelled;
+  $('mri-cancel').textContent=mriCancelled?'Finishing current request…':'Cancel remaining';
+  const labels={pending:'Waiting',starting:'Submitting MRI',ready:'MRI ready',
+    error:'Check AST',cancelled:'Not submitted',not_processed:'Not submitted'};
+  job.results.forEach((result,index)=>{
+    let row=$('mri-body').children[index];
+    if(!row){row=document.createElement('tr');row.append(cell(result.serial,'serial-cell'),cell(''),cell(''),cell(''));$('mri-body').append(row);}
+    const badge=document.createElement('span');badge.className='badge';badge.textContent=labels[result.status];
+    if(result.status==='error')badge.classList.add('error');
+    else if(result.status!=='ready')badge.classList.add('neutral');
+    row.children[1].replaceChildren(badge);
+    row.children[2].textContent=result.requestedAt?checkedDate.format(new Date(result.requestedAt)):'—';
+    row.children[3].textContent=result.message||'';
+  });
+  if(!running&&job.results.some(result=>result.code==='SESSION_EXPIRED')){
+    connected=false;sessionToken=null;notice('Your Diagnostics session expired. Submitted MRI sessions remain in AST. Reconnect to submit the remaining devices.');controls();
   }
 }
 controls();

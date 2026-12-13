@@ -29,7 +29,8 @@
       <div id="input-feedback" class="input-feedback" aria-live="polite"></div>
       <div class="run-bar"><p>Latest available report<br><span class="small muted">Original Apple report · PDF + results CSV</span></p><button id="run" class="button primary" disabled>Collect reports</button></div>
       <div class="run-bar"><p>Find My status<br><span class="small muted">Current GSX warning check · separate CSV</span></p><button id="find-my-run" class="button secondary" disabled>Check Find My</button></div>
-      <p class="small muted">Both actions use the serial numbers above. You can run either check independently.</p>
+      <div class="run-bar"><p>Run a new MRI<br><span class="small muted">Start Apple diagnostics for each device</span></p><button id="mri-run" class="button secondary" disabled>Run MRI</button></div>
+      <p class="small muted">All actions use the serial numbers above. MRI can be submitted before devices connect to diagnostics.</p>
     </section>
   </div>
   <div id="notice" role="alert" hidden></div>
@@ -39,6 +40,13 @@
     <div id="empty-state" class="empty-state"><span class="empty-icon" aria-hidden="true">▤</span><h3>Your next batch starts here.</h3><p>Connect a session and add your serial numbers.<br>Your reports and results will appear here.</p></div>
     <div id="table-wrap" class="table-wrap" hidden><table><thead><tr><th scope="col">Serial number</th><th scope="col">Report date</th><th scope="col">Results</th><th scope="col">Export</th></tr></thead><tbody id="results-body"></tbody></table></div>
     <p id="export-note" class="small muted" hidden>Dates use Melbourne time. The CSV has one row per serial number and one column per test. Repeated tests have numbered columns; blank cells mean no result was reported. “FAIL” means Apple listed an issue; see the source status and details for software advisories and other findings.</p>
+  </section>
+  <section id="mri-section" class="results-section" aria-labelledby="mri-heading">
+    <div class="results-title"><div><p class="eyebrow">New diagnostic runs</p><h2 id="mri-heading">MRI progress by device.</h2></div><div class="download-actions"><button id="mri-cancel" class="button secondary" hidden>Cancel remaining</button></div></div>
+    <div id="mri-progress-wrap" hidden><div class="progress-copy"><span id="mri-progress-label" role="status" aria-live="polite"></span><span id="mri-progress-count"></span></div><progress id="mri-progress" aria-label="MRI devices processed" max="100" value="0"></progress></div>
+    <div id="mri-empty" class="empty-state"><h3>Prepare MRI for your devices.</h3><p>Connect Diagnostics, add serial numbers and select Run MRI.<br>Each device shows MRI ready when AST accepts the request.</p></div>
+    <div id="mri-table-wrap" class="table-wrap" hidden><table><thead><tr><th scope="col">Serial number</th><th scope="col">MRI status</th><th scope="col">Submitted (Melbourne)</th><th scope="col">Details</th></tr></thead><tbody id="mri-body"></tbody></table></div>
+    <p class="small muted">MRI ready means AST accepted the request, not that the test has finished. Devices can connect to diagnostics afterwards. Keep this tab open until all requests are submitted. Cancel remaining stops new submissions; accepted sessions stay in AST.</p>
   </section>
   <section id="find-my-section" class="results-section" aria-labelledby="find-my-heading">
     <div class="results-title"><div><p class="eyebrow">Find My export</p><h2 id="find-my-heading">Find My status by device.</h2></div><div class="download-actions"><button id="find-my-cancel" class="button secondary" hidden>Cancel remaining</button><a id="find-my-download" class="button secondary" hidden>Download Find My CSV</a></div></div>

@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createServer } from '../src/server.js';
 import { createHandler, withSession } from '../src/handler.js';
 import { AppError, launchUrl } from '../src/core.js';
-import { openSession } from '../src/session-token.js';
+import { openSession, sealSession } from '../src/session-token.js';
 
 const cookies=[{name:'session',value:'fake-apple-session',domain:'diagnostics.apple.com',path:'/'}];
 function driver(){return {close:async()=>{},cookies:async()=>cookies,latest:async serial=>{
@@ -92,6 +92,45 @@ test('timeout closes the per-request browser context and returns a specific erro
   const fake={close:async()=>{closed=true;stop(new Error('closed'));}};
   await assert.rejects(withSession(async()=>fake,()=>pending,15),e=>e.code==='REPORT_TIMEOUT');
   assert.equal(closed,true);
+});
+
+test('MRI endpoint uses the Diagnostics session, renews it and rejects invalid requests before launch',async t=>{
+  const origin='https://diagmagic.sandwich.codes';
+  const env={VERCEL:'1',SESSION_ENCRYPTION_KEY:'ab'.repeat(32)};
+  for(const [name,value] of Object.entries(env)){
+    const previous=process.env[name];process.env[name]=value;
+    t.after(()=>{if(previous===undefined)delete process.env[name];else process.env[name]=previous;});
+  }
+  let opened=0,closed=0,launched=0,fail=false;
+  const Driver={restore:async value=>{
+    assert.deepEqual(value,cookies);opened++;
+    return {cookies:async()=>cookies,close:async()=>{closed++;},startMri:async serial=>{
+      launched++;assert.equal(serial,'DG262VC2HF');
+      if(fail)throw new Error('Internal failure with private data');
+      return {serial,status:'ready',sessionId:'session-1',suiteId:'1797204943948',requestedAt:'2026-12-14T00:00:00Z'};
+    }};
+  }};
+  const session=sealSession(cookies,origin);
+  async function request(body,path='/api/mri-start',requestOrigin=origin){
+    let status,data;
+    await createHandler(Driver)({method:'POST',url:path,body,headers:{origin:requestOrigin,host:'diagmagic.sandwich.codes','content-type':'application/json','x-diagnostics-request':'diagnostics-desk'}},
+      {setHeader(){},writeHead(value){status=value;},end(value){data=JSON.parse(value);}});
+    return {status,data};
+  }
+  const body={serial:'dg262vc2hf',sessionToken:session.sessionToken};
+  const result=await request(body,'/api/index?route=mri-start');
+  assert.equal(result.status,200);assert.equal(result.data.run.status,'ready');
+  assert.deepEqual(openSession(result.data.sessionToken,origin),cookies);
+  assert.equal(opened,1);assert.equal(closed,1);assert.equal(launched,1);
+  assert.equal((await request(body,'/api/mri-start','https://attacker.example')).status,403);
+  assert.equal((await request({...body,sessionToken:sealSession(cookies,origin,Date.now(),'gsx').sessionToken})).status,401);
+  assert.equal((await request({...body,serial:'bad/serial'})).status,400);
+  assert.equal((await request({...body,sessionToken:'invalid'})).status,401);
+  assert.equal(launched,1);
+  fail=true;const uncertain=await request(body);
+  assert.equal(uncertain.status,502);assert.equal(uncertain.data.error.code,'MRI_START_UNCONFIRMED');
+  assert.doesNotMatch(JSON.stringify(uncertain),/private data/);
+  assert.equal(closed,2);
 });
 
 test('one GSX connection returns separate verified tokens and preserves GSX when Diagnostics fails',async t=>{

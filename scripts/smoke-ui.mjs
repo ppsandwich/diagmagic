@@ -15,6 +15,7 @@ let checkStarted;
 let mode='normal';
 let connectionMode='both';
 let heldRequest;
+const mriRequests=[];
 function holdDevice(path,serial){
   let release;
   const pending=new Promise(resolve=>{release=resolve;});
@@ -34,6 +35,7 @@ await context.route('**/*',async route=>{
   if(path==='/api/connect')return route.fulfill({json:session});
   assert.equal(route.request().postDataJSON().sessionToken,path==='/api/find-my'?gsxSession.sessionToken:session.sessionToken);
   const {serial}=route.request().postDataJSON();
+  if(path==='/api/mri-start')mriRequests.push(serial);
   if(heldRequest?.path===path&&heldRequest.serial===serial)await heldRequest.pending;
   if(mode==='device-error'&&serial==='DEVICE0001')return route.fulfill({status:502,json:{error:{code:'UPSTREAM_ERROR',message:'This device lookup failed.'}}});
   if(path==='/api/report')return route.fulfill({json:{...session,report:{serial,status:'complete',date:'2026-12-08',timestamp:'2026-12-08T00:00:00Z',suiteId:'test',parts:[{name:'Battery',outcome:'PASS',sourceStatus:'NO_ISSUES'}],filename:`${serial}.pdf`,pdfBase64:Buffer.from('%PDF-1.4 fixture').toString('base64')}}});
@@ -41,6 +43,10 @@ await context.route('**/*',async route=>{
     if(mode==='expired')return route.fulfill({status:401,json:{error:{code:'SESSION_EXPIRED',message:'Expired GSX session.'}}});
     if(mode==='pause')await new Promise(resolve=>{releaseCheck=resolve;checkStarted?.();});
     return route.fulfill({json:{...gsxSession,result:{serial,findMyStatus:serial==='DEVICE0001'?'on':'not_flagged',checkedAt:'2026-12-08T00:00:00Z',message:serial==='DEVICE0001'?'Find My Device is active.':'No active warning; not an explicit Off confirmation.'}}});
+  }
+  if(path==='/api/mri-start'){
+    if(mode==='mri-expired')return route.fulfill({status:401,json:{error:{code:'SESSION_EXPIRED',message:'Diagnostics session expired.'}}});
+    return route.fulfill({json:{...session,run:{serial,status:'ready',sessionId:'session-'+serial,suiteId:'1797204943948',requestedAt:'2026-12-14T00:00:00Z',message:'AST accepted MRI. The device can connect to diagnostics when ready.'}}});
   }
   throw new Error('Unexpected offline request: '+path);
 });
@@ -91,6 +97,28 @@ try{
   const csv=await page.evaluate(async()=>fetch(document.getElementById('find-my-download').href).then(r=>r.text()));
   assert.match(csv,/DEVICE0001,On/);assert.match(csv,/DEVICE0002,Confirmed OFF via GSX/);
   assert.doesNotMatch(csv,/pass_fail|report_date/);
+  const releaseMri=holdDevice('/api/mri-start','DEVICE0002');
+  await page.locator('#mri-run').click();
+  await page.waitForFunction(()=>document.querySelector('#mri-body .badge')?.textContent==='MRI ready');
+  assert.deepEqual(await page.locator('#mri-body .badge').allTextContents(),['MRI ready','Submitting MRI']);
+  assert.equal(await page.locator('#mri-progress-count').textContent(),'1 / 2');
+  assert.equal(await page.locator('#run').isDisabled(),true);
+  assert.equal(await page.locator('#find-my-run').isDisabled(),true);
+  await page.evaluate(()=>{window.firstMriRow=document.querySelector('#mri-body tr');});
+  releaseMri();
+  await page.waitForFunction(()=>document.getElementById('mri-cancel').hidden);
+  assert.deepEqual(await page.locator('#mri-body .badge').allTextContents(),['MRI ready','MRI ready']);
+  assert.deepEqual(mriRequests,['DEVICE0001','DEVICE0002']);
+  assert.equal(await page.evaluate(()=>window.firstMriRow===document.querySelector('#mri-body tr')),true);
+  assert.equal(await page.locator('#download-csv').getAttribute('href'),diagnosticsUrl);
+  assert.equal(await page.locator('#find-my-download').isVisible(),true);
+  const releaseCancelledMri=holdDevice('/api/mri-start','DEVICE0001');
+  await page.locator('#mri-run').click();
+  await page.waitForFunction(()=>document.querySelector('#mri-body .badge')?.textContent==='Submitting MRI');
+  await page.locator('#mri-cancel').click();releaseCancelledMri();
+  await page.waitForFunction(()=>document.getElementById('mri-cancel').hidden);
+  assert.deepEqual(await page.locator('#mri-body .badge').allTextContents(),['MRI ready','Not submitted']);
+  assert.deepEqual(mriRequests,['DEVICE0001','DEVICE0002','DEVICE0001']);
   // Restarting hides the previous export; failed devices also appear before
   // the final request completes, and remain in the finished batch's CSV.
   mode='device-error';
@@ -112,8 +140,22 @@ try{
     assert.match(exported,/This device lookup failed/);
     assert.match(exported,/DEVICE0002/);
   }
+  const releaseFailedMri=holdDevice('/api/mri-start','DEVICE0002');
+  await page.locator('#mri-run').click();
+  await page.locator('#mri-body .badge.error').waitFor({state:'visible'});
+  assert.match(await page.locator('#mri-body').innerText(),/This device lookup failed/);
+  releaseFailedMri();await page.waitForFunction(()=>document.getElementById('mri-cancel').hidden);
+  assert.deepEqual(await page.locator('#mri-body .badge').allTextContents(),['Check AST','MRI ready']);
+  mode='mri-expired';const beforeExpiry=mriRequests.length;
+  await page.locator('#mri-run').click();
+  await page.waitForFunction(()=>document.getElementById('mri-cancel').hidden && document.getElementById('mri-run').disabled);
+  assert.deepEqual(await page.locator('#mri-body .badge').allTextContents(),['Check AST','Not submitted']);
+  assert.equal(mriRequests.length,beforeExpiry+1);
+  assert.equal(await page.locator('#find-my-run').isDisabled(),false);
   mode='normal';
   await page.locator('#disconnect').click();
+  assert.equal(await page.locator('#mri-body tr').count(),0);
+  assert.equal(await page.locator('#mri-run').isDisabled(),true);
   assert.equal(await page.locator('#download-csv').isVisible(),false);
   assert.equal(await page.locator('#run').isDisabled(),true);
   assert.equal(await page.locator('#find-my-run').isDisabled(),true);
@@ -142,6 +184,7 @@ try{
   await page.locator('#diagnostics-credential').waitFor({state:'visible'});
   assert.equal(await page.locator('#run').isDisabled(),true);
   assert.equal(await page.locator('#find-my-run').isDisabled(),false);
+  assert.equal(await page.locator('#mri-run').isDisabled(),true);
   assert.equal(await page.locator('#find-my-download').isVisible(),true);
   assert.match(await page.locator('#session-state').textContent(),/^Diagnostics not connected$/);
   await page.locator('#diagnostics-credential').fill('offline diagnostics fixture');
@@ -150,6 +193,7 @@ try{
   assert.equal(await page.locator('#diagnostics-credential').inputValue(),'');
   assert.equal(await page.locator('#run').isDisabled(),false);
   assert.equal(await page.locator('#find-my-run').isDisabled(),false);
+  assert.equal(await page.locator('#mri-run').isDisabled(),false);
   await page.locator('#disconnect').click();
   connectionMode='expired';
   await page.locator('#credential').fill('expired gsx fixture');await page.locator('#connect').click();
@@ -158,5 +202,5 @@ try{
   assert.equal(await page.locator('#find-my-run').isDisabled(),true);
   assert.equal(await page.locator('#disconnect').isVisible(),false);
   assert.deepEqual(errors,[]);
-  console.log('Offline UI checks passed: combined connection, partial connection/fallback, isolated tokens, incremental results/PDFs, stable rows and focus, batch-only CSVs, separate results, credential clearing, disconnect, cancellation and session expiry.');
+  console.log('Offline UI checks passed: MRI acknowledgements without device waits, cancellation, errors, expiry, combined connection, partial connection/fallback, isolated tokens, incremental results/PDFs, stable rows and focus, batch-only CSVs, separate results, credential clearing and disconnect.');
 }finally{await context.close();await closeBrowser();}

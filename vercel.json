@@ -11,6 +11,7 @@
     {"source": "/api/connect-all", "destination": "/api/index?route=connect-all"},
     {"source": "/api/connect", "destination": "/api/index?route=connect"},
     {"source": "/api/report", "destination": "/api/index?route=report"},
+    {"source": "/api/mri-start", "destination": "/api/index?route=mri-start"},
     {"source": "/api/gsx-connect", "destination": "/api/index?route=gsx-connect"},
     {"source": "/api/find-my", "destination": "/api/index?route=find-my"}
   ],

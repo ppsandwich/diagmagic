@@ -84,6 +84,19 @@ export function validateReport(body, serial) {
   return body;
 }
 
+export function diagnosticTotals(parts) {
+  const totals = {passed:0,warnings:0,failed:0,categories:0};
+  for (const part of parts) {
+    const name = part.name.trim().replace(/\s+/g,' ').toLowerCase();
+    if (name === 'power port' || name === 'software') continue;
+    totals.categories++;
+    if (part.outcome === 'PASS') totals.passed++;
+    else if (part.outcome === 'WARN' || part.outcome === 'WARNING') totals.warnings++;
+    else if (part.outcome === 'FAIL') totals.failed++;
+  }
+  return totals;
+}
+
 export function csvFor(results) {
   const metadata = ['report_timestamp_utc','source_status','details','session_suite_id','export_status'];
   const columns = new Map();
@@ -111,14 +124,7 @@ export function csvFor(results) {
     const complete = result.status === 'complete';
     const describe = property => [...tests].filter(([,part]) => part[property])
       .map(([key,part]) => `${columns.get(key)}: ${part[property]}`).join('\n');
-    const totals = {passed:0,warnings:0,failed:0};
-    for (const part of tests.values()) {
-      const name = part.name.trim().replace(/\s+/g,' ').toLowerCase();
-      if (name === 'power port' || name === 'software') continue;
-      if (part.outcome === 'PASS') totals.passed++;
-      else if (part.outcome === 'WARN' || part.outcome === 'WARNING') totals.warnings++;
-      else if (part.outcome === 'FAIL') totals.failed++;
-    }
+    const totals = diagnosticTotals(tests.values());
     const summary = complete ? `${totals.passed} passed, ${totals.warnings} warnings, ${totals.failed} failed` : '';
     return [result.serial,summary,complete ? result.batteryHealth ?? '' : '',complete ? result.cycleCount ?? '' : '',
       complete ? result.diagnosticNotes ?? '' : '',complete ? result.date : '',
