@@ -116,3 +116,44 @@ test('MRI GraphQL reads refresh authentication once; mutation failures never rep
   session.page.evaluate=async()=>({status:200,data:{data:{},errors:[{message:'failure'}]}});
   await assert.rejects(session.mriGraphql('start-test-suite','StartTestSuite','query',{},false),e=>e.code==='APPLE_RESPONSE');
 });
+
+test('sessions owned by another technician or ODD are automatically taken over before launching MRI',async()=>{
+  for(const initialOwner of ['another-owner',null]){
+    const {driver,session,calls}=fixture();
+    session.ownerPersonId=initialOwner;
+    const takenOver={...session,sessionId:'session-taken-2',ownerPersonId:'owner',
+      mostRecentSessionSuiteId:'1787100142722',mostRecentSessionSuiteInCurrentSession:false,mostRecentSessionSuiteState:'WARNING'};
+    driver.post=async(...args)=>{
+      calls.push(args);
+      if(args[0]==='start-session-for-device')return session;
+      if(args[0]==='take-ownership-of-session')return takenOver;
+      assert.fail('Unexpected POST: '+args[0]);
+    };
+    const result=await startMri(driver,serial);
+    assert.equal(result.status,'ready');
+    assert.equal(result.sessionId,'session-taken-2');
+    assert.equal(result.suiteId,'1797204943948');
+    assert.deepEqual(calls[1],['take-ownership-of-session',{serialNumber:serial,sessionId:'session-1'},true,false]);
+    const gqlCalls=calls.filter(call=>['get-testSuites-for-device','can-start-test-suite','start-test-suite'].includes(call[0]));
+    assert.deepEqual(gqlCalls.map(call=>call[3].sessionId),['session-taken-2','session-taken-2','session-taken-2']);
+  }
+});
+
+test('failed session takeover rejects with MRI_OWNERSHIP and updates CSRF token when post succeeds',async()=>{
+  const {driver,session,calls}=fixture();
+  session.ownerPersonId='another-owner';
+  driver.post=async(...args)=>{
+    calls.push(args);
+    if(args[0]==='start-session-for-device')return session;
+    throw new Error('Takeover denied');
+  };
+  await assert.rejects(startMri(driver,serial),e=>e.code==='MRI_OWNERSHIP');
+  assert.equal(calls.some(call=>call[0]==='start-test-suite'),false);
+
+  const apple=new AppleSession({});
+  apple.auth={accessToken:'owner',csrf:'old-csrf'};
+  apple.page={evaluate:async()=>({status:200,data:{success:true,body:{sessionId:'s2'},csrfToken:'fresh-csrf'}})};
+  const body=await apple.post('take-ownership-of-session',{serialNumber:serial,sessionId:'s1'},true,false);
+  assert.equal(body.sessionId,'s2');
+  assert.equal(apple.auth.csrf,'fresh-csrf');
+});

@@ -54,9 +54,16 @@ export function mriLaunchKey(data,serial,queuing) {
   return launch.SUITE_RESULT_KEY;
 }
 
+function validateSession(session,serial) {
+  if(session?.serialNumber!==serial || !identifier(session.sessionId) || session.sessionState!=='ACTIVE' ||
+      typeof session.isQueuingEnabled!=='boolean' || !Array.isArray(session.uutDevices) ||
+      !session.uutDevices.some(device=>device.serialNumber===serial))throw schemaError();
+  return session;
+}
+
 export async function startMri(driver,serial) {
   // Enrolling in the console is allowed while the device is disconnected.
-  // Neither this request nor the actual launch is retried automatically.
+  // Neither this request, session takeover, nor the actual launch is retried automatically.
   let session;
   try {
     session=await driver.post('start-session-for-device',{serialNumber:serial,otherObject:{symptom:''}},true,false);
@@ -64,11 +71,21 @@ export async function startMri(driver,serial) {
     if(['SESSION_EXPIRED','RATE_LIMIT'].includes(error.code))throw error;
     throw new AppError('MRI_SESSION','The device session could not be opened in AST. No MRI was submitted.',502);
   }
-  if(session?.serialNumber!==serial || !identifier(session.sessionId) || session.sessionState!=='ACTIVE' ||
-      typeof session.isQueuingEnabled!=='boolean' || !Array.isArray(session.uutDevices) ||
-      !session.uutDevices.some(device=>device.serialNumber===serial))throw schemaError();
-  if(String(session.ownerPersonId)!==String(driver.auth.accessToken))
-    throw new AppError('MRI_OWNERSHIP','Another technician owns this AST session. Resolve ownership in AST before starting MRI here.',409);
+  session=validateSession(session,serial);
+  const owner=session.ownerPersonId==null?'':String(session.ownerPersonId);
+  if(owner!==String(driver.auth.accessToken)){
+    let taken;
+    try {
+      taken=await driver.post('take-ownership-of-session',{serialNumber:serial,sessionId:session.sessionId},true,false);
+    } catch(error) {
+      if(['SESSION_EXPIRED','RATE_LIMIT'].includes(error.code))throw error;
+      throw new AppError('MRI_OWNERSHIP','Could not take over AST session owned by another technician.',409);
+    }
+    session=validateSession(taken,serial);
+    const newOwner=session.ownerPersonId==null?'':String(session.ownerPersonId);
+    if(newOwner!==String(driver.auth.accessToken))
+      throw new AppError('MRI_OWNERSHIP','AST did not transfer session ownership to this technician.',409);
+  }
   const {sessionId}=session;
   const catalogue=await driver.mriGraphql('get-testSuites-for-device','GetTestSuitesForDevice',MRI_SUITES_QUERY,{sessionId,serialNumber:serial});
   const strings=await driver.page.evaluate(()=>window.getLocalizedStringData || {});

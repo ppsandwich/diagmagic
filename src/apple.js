@@ -80,6 +80,7 @@ export class AppleSession {
       throw new AppError('APPLE_RESPONSE','Apple could not return the requested data. Try again later.',502);
     // A failed request is not evidence that a report does not exist.
     if (!response.data.success) throw new AppError('APPLE_RESPONSE','Apple declined the report request. No older report was substituted.',502);
+    if (response.data.csrfToken && this.auth) this.auth.csrf = String(response.data.csrfToken);
     return response.data.body;
   }
   async history(serial) {
